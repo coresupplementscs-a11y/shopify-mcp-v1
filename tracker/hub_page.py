@@ -1103,7 +1103,7 @@ footer a,.linkbtn{color:var(--dim)}
 <section class="be-app" id="creativeDbApp" hidden aria-label="Creative DB">
   <div class="be-wrap">
     <div class="be-head">
-      <div><h2>Creative DB</h2><div class="sub">Every ad that earned a breakdown: over $100 spent, 3 or more store sales, or a link CTR over 9%. Numbers are lifetime, from Meta and the tracker's own sales.</div></div>
+      <div><h2>Creative DB</h2><div class="sub">Every ad that earned a breakdown: over $100 spent, 3 or more store sales, or a link CTR over 9%. Numbers are lifetime, from Meta and the tracker's own sales.</div><div class="sub" id="cdbSince"></div></div>
       <div class="row">
         <div class="seg" id="cdbFilter" role="group" aria-label="Show">
           <button type="button" data-cdb="all" aria-pressed="true">All</button>
@@ -4116,6 +4116,7 @@ var PNL = (function () {
     var d = CDB.data, body = document.getElementById('cdbBody');
     if (!d) return;
     cdbSetBadge(d.needs);
+    document.getElementById('cdbSince').textContent = d.sales_since ? 'Store sales, ROAS and CPA count orders since ' + cdbDay(d.sales_since) + ', when the tracker\'s own record starts. Spend and CTR are lifetime.' : '';
     document.querySelectorAll('#cdbFilter button').forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-cdb') === CDB.filter ? 'true' : 'false');
     });

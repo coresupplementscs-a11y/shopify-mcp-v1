@@ -146,7 +146,8 @@ const run = {
   funnel: (d) => { H.S.funnel = 'meta'; H.renderFunnel(d); return H.secBody('funnel').innerHTML; },
   backend: (d) => { H.renderBackend(d); return {html: el('#beBody').innerHTML, badge: el('#beBadge').textContent, hidden: !!el('#beBadge').hidden}; },
   cdb: (d) => { H.CDB.data = d.data; H.CDB.filter = d.filter || 'all'; H.CDB.open = d.open || ''; H.CDB.saved = d.saved || '';
-    H.renderCdb(); return {html: el('#cdbBody').innerHTML, badge: el('#cdbBadge').textContent, hidden: !!el('#cdbBadge').hidden}; },
+    H.renderCdb(); return {html: el('#cdbBody').innerHTML, badge: el('#cdbBadge').textContent, hidden: !!el('#cdbBadge').hidden,
+      since: el('#cdbSince').textContent}; },
   database: (d) => { H.renderDatabase(d); return {html: el('#dbBody').innerHTML, countries: el('#dbCountry').innerHTML}; },
   // The switch picks the group: [key, reply]. Switching redraws from the reply it already has.
   funnelView: (d) => { H.S.funnel = d[0]; H.renderFunnel(d[1]); return H.secBody('funnel').innerHTML; },
@@ -1151,7 +1152,7 @@ def _cdb_data():
     lists = {"angle": ["shame", "the reveal"], "opening": ["podcast clip"], "avatar": ["low count"], "format": ["stitch/react"],
              "status": ["to break down", "broken down", "iterating", "retired"],
              "iteration_type": ["new hook", "new body"]}
-    return {"rows": rows, "needs": 1, "lists": lists, "error": ""}
+    return {"rows": rows, "needs": 1, "lists": lists, "error": "", "sales_since": "2026-09-20"}
 
 
 @needs_node
@@ -1175,6 +1176,8 @@ def test_creative_db_table_filters_and_the_row_that_opens_in_place(tmp_path):
     assert 'src="https://cdn.example/t.jpg"' in h and "javascript:alert" not in h
     assert 'href="https://fb.example/p"' in h and 'rel="noopener noreferrer"' in h
     assert closed["badge"] == "1" and closed["hidden"] is False
+    # Spend reaches back further than the tracker's own sales: the page says where the sales start.
+    assert "since Sep 20, 26" in closed["since"] and "Spend and CTR are lifetime" in closed["since"]
     assert "cdb-detail" not in h                                  # rows are closed until clicked
     # Opened in place: the fields as dropdowns for the lists and text inputs for hook and notes, then Save.
     o = opened["html"]

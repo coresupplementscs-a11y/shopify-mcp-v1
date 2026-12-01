@@ -266,6 +266,7 @@ def test_scan_then_list_with_numbers_breakdown_and_iterations(client, cdb):
     child = row["iterations"][0]
     assert child["name"] == "Hook B: his wife knew" and child["child_name"] == "Hook swap"
     assert child["child"]["spend"] == 40.0 and child["child"]["ctr"] == 1.0
+    assert body["sales_since"] == hub._today().isoformat()        # the day the tracker's own sales start
     assert body["lists"]["angle"] == creative_db.ANGLES and body["lists"]["iteration_type"] == creative_db.ITERATION_TYPES
     # The tab's count, cheap: no numbers are read.
     reads = cdb["reads"]

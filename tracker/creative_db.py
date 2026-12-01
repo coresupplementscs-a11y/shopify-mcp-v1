@@ -170,6 +170,12 @@ async def _sales(rows: list[dict]) -> tuple[dict[str, dict], str]:
     return out, ""
 
 
+def _sales_since() -> Optional[str]:
+    """The day the tracker's own record of sales starts: spend reaches back further than sales do."""
+    first = (db.query("SELECT MIN(received_at) AS t FROM orders") or [{}])[0].get("t")
+    return dt.datetime.fromtimestamp(first, config.store_tz()).date().isoformat() if first else None
+
+
 async def _compute() -> dict:
     rows, err = await meta_ads.lifetime_ads(config.MAIN_AD_ACCOUNT_ID)
     if not rows:
@@ -196,7 +202,8 @@ async def _compute() -> dict:
             "hold_rate": _pct(thru, v3) if v3 else None,
             "live_since": r["created"] or None,
         }
-    data = {"ads": ads, "error": " ".join(e for e in (err, serr) if e), "stale": False, "at": time.time()}
+    data = {"ads": ads, "error": " ".join(e for e in (err, serr) if e), "stale": False, "at": time.time(),
+            "sales_since": _sales_since()}
     if not data["error"]:
         _cache.update(at=time.time(), data=data)
     return data
@@ -337,6 +344,7 @@ async def table() -> dict:
     out.sort(key=lambda r: -((r["numbers"] or {}).get("spend") or 0.0))
     return {"rows": out, "needs": sum(1 for r in out if r["status"] == NEEDS),
             "error": data.get("error") or "", "numbers_at": data.get("at") or 0.0,
+            "sales_since": data.get("sales_since"),
             "lists": {"angle": ANGLES, "avatar": AVATARS, "format": FORMATS, "opening": OPENINGS,
                       "status": STATUSES, "iteration_type": ITERATION_TYPES},
             "rules": {"spend_over": SPEND_OVER, "sales_at_least": SALES_AT_LEAST, "ctr_over": CTR_OVER,
