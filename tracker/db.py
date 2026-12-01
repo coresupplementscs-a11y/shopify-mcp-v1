@@ -236,6 +236,40 @@ CREATE TABLE IF NOT EXISTS disputes (
     finalized_on     REAL,
     updated_at       REAL NOT NULL
 );
+
+-- The Creative DB (creative_db.py): one row per ad that crossed a rule (spend over $100, 3 or more
+-- store sales, link CTR over 9%), its breakdown in plain words, and the iterations tried on it.
+-- Numbers are never stored: they are read from Meta and the tracker's own sales when asked.
+CREATE TABLE IF NOT EXISTS creative_db (
+    ad_id         TEXT PRIMARY KEY,
+    ad_name       TEXT NOT NULL DEFAULT '',
+    adset_name    TEXT NOT NULL DEFAULT '',
+    campaign_name TEXT NOT NULL DEFAULT '',
+    thumbnail     TEXT NOT NULL DEFAULT '',
+    link          TEXT NOT NULL DEFAULT '',
+    why           TEXT NOT NULL DEFAULT '[]',   -- JSON list: each rule that fired and the day it fired
+    flagged_at    REAL NOT NULL,
+    backfilled    INTEGER NOT NULL DEFAULT 0,   -- 1: flagged by the first scan, never pinged
+    hook          TEXT NOT NULL DEFAULT '',
+    angle         TEXT NOT NULL DEFAULT '',
+    opening       TEXT NOT NULL DEFAULT '',
+    avatar        TEXT NOT NULL DEFAULT '',
+    format        TEXT NOT NULL DEFAULT '',
+    notes         TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'to break down',
+    updated_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_creative_db_flagged ON creative_db(flagged_at);
+CREATE TABLE IF NOT EXISTS creative_iterations (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    parent_ad_id  TEXT NOT NULL,
+    type          TEXT NOT NULL DEFAULT '',
+    name          TEXT NOT NULL DEFAULT '',
+    child_ad_id   TEXT,
+    notes         TEXT NOT NULL DEFAULT '',
+    created_at    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_creative_iter_parent ON creative_iterations(parent_ad_id);
 """
 
 # Columns added after the first release; applied to existing volumes on boot.
@@ -1377,6 +1411,97 @@ def prune(now: float, session_days: int, pixel_event_days: int, order_days: int)
         n_ord = c.execute("DELETE FROM orders WHERE received_at < ?", (now - order_days * day,)).rowcount
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return {"sessions": n_sess, "pixel_events": n_pix, "order_events": n_ord_ev, "orders": n_ord}
+
+
+# --- the Creative DB ---------------------------------------------------------
+
+CREATIVE_FIELDS = ("hook", "angle", "opening", "avatar", "format", "notes", "status")
+_CREATIVE_KEEP = CREATIVE_FIELDS + ("ad_name", "adset_name", "campaign_name", "thumbnail", "link", "why")
+
+
+def _creative_row(r: dict) -> dict:
+    try:
+        r["why"] = json.loads(r.get("why") or "[]")
+    except ValueError:
+        r["why"] = []
+    r["backfilled"] = bool(r.get("backfilled"))
+    return r
+
+
+def creative_rows() -> list[dict]:
+    with _lock:
+        return [_creative_row(r) for r in _rows(_c().execute("SELECT * FROM creative_db ORDER BY flagged_at"))]
+
+
+def creative_row(ad_id: str) -> Optional[dict]:
+    with _lock:
+        rows = _rows(_c().execute("SELECT * FROM creative_db WHERE ad_id=?", (str(ad_id),)))
+    return _creative_row(rows[0]) if rows else None
+
+
+def creative_add(row: dict) -> bool:
+    """A newly flagged ad. False when it is already there (never flagged twice)."""
+    with _lock:
+        cur = _c().execute(
+            "INSERT OR IGNORE INTO creative_db (ad_id, ad_name, adset_name, campaign_name, thumbnail, link, why, "
+            "flagged_at, backfilled, status, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (str(row["ad_id"]), row.get("ad_name") or "", row.get("adset_name") or "", row.get("campaign_name") or "",
+             row.get("thumbnail") or "", row.get("link") or "", json.dumps(row.get("why") or []),
+             row["flagged_at"], 1 if row.get("backfilled") else 0, row.get("status") or "to break down",
+             row["flagged_at"]))
+        return cur.rowcount > 0
+
+
+def creative_update(ad_id: str, fields: dict, touch: bool = True) -> bool:
+    """Change some of a row's columns (only the ones a breakdown or a scan owns)."""
+    cols = {k: (json.dumps(v) if k == "why" else v) for k, v in fields.items() if k in _CREATIVE_KEEP}
+    if not cols:
+        return False
+    if touch:
+        cols["updated_at"] = time.time()
+    with _lock:
+        cur = _c().execute(f"UPDATE creative_db SET {', '.join(k + '=?' for k in cols)} WHERE ad_id=?",
+                           (*cols.values(), str(ad_id)))
+        return cur.rowcount > 0
+
+
+def creative_flagged_since(since: float) -> list[dict]:
+    """Ads flagged after `since`, never the backfilled ones (the first scan's batch)."""
+    with _lock:
+        return [_creative_row(r) for r in _rows(_c().execute(
+            "SELECT * FROM creative_db WHERE flagged_at>? AND backfilled=0 ORDER BY flagged_at", (float(since),)))]
+
+
+def creative_iterations(parent_ad_id: Optional[str] = None) -> list[dict]:
+    with _lock:
+        if parent_ad_id is None:
+            return _rows(_c().execute("SELECT * FROM creative_iterations ORDER BY id"))
+        return _rows(_c().execute("SELECT * FROM creative_iterations WHERE parent_ad_id=? ORDER BY id",
+                                  (str(parent_ad_id),)))
+
+
+def creative_iteration(iteration_id: Any) -> Optional[dict]:
+    with _lock:
+        rows = _rows(_c().execute("SELECT * FROM creative_iterations WHERE id=?", (iteration_id,)))
+    return rows[0] if rows else None
+
+
+def creative_iteration_add(parent_ad_id: str, type_: str, name: str, notes: str = "",
+                           child_ad_id: Optional[str] = None) -> int:
+    with _lock:
+        cur = _c().execute("INSERT INTO creative_iterations (parent_ad_id, type, name, child_ad_id, notes, created_at) "
+                           "VALUES (?,?,?,?,?,?)", (str(parent_ad_id), type_, name, child_ad_id, notes, time.time()))
+        return int(cur.lastrowid)
+
+
+def creative_iteration_update(iteration_id: Any, fields: dict) -> bool:
+    cols = {k: v for k, v in fields.items() if k in ("type", "name", "child_ad_id", "notes")}
+    if not cols:
+        return False
+    with _lock:
+        cur = _c().execute(f"UPDATE creative_iterations SET {', '.join(k + '=?' for k in cols)} WHERE id=?",
+                           (*cols.values(), iteration_id))
+        return cur.rowcount > 0
 
 
 # --- kv ---------------------------------------------------------------------

@@ -434,6 +434,75 @@ async def ad_insights(since: str, until: str, ttl: float = 300, accounts: Option
     return _store(key, result, 60)
 
 
+# --- lifetime numbers per ad, for the Creative DB ------------------------------------------
+# Read-only. One account, every ad it ever delivered (Meta keeps 37 months of insights): spend,
+# impressions, link clicks, 3-second video views (the "video_view" action) and ThruPlays, and the
+# day each ad was created. Nothing here writes to Meta.
+LIFETIME_FIELDS = ("campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,clicks,"
+                   "inline_link_clicks,actions,video_thruplay_watched_actions")
+LIFETIME_DAYS = 1095
+LIFETIME_TTL = 600
+_lifetime_good: dict[str, tuple[float, list]] = {}      # account -> (read at, the last full read)
+
+
+def _action_total(actions: Any, action_type: Optional[str] = None) -> float:
+    """The value Meta reports for one action type (or every entry of a list that has no types)."""
+    total = 0.0
+    for a in actions if isinstance(actions, list) else []:
+        if isinstance(a, dict) and (action_type is None or a.get("action_type") == action_type):
+            total += _num(a.get("value"))
+    return total
+
+
+async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list[dict], str]:
+    """(rows, error): one row per ad of the account, lifetime. Row keys: the ids and names,
+    spend, impressions, clicks, link_clicks, video_3s (3-second views), thruplays, created (the
+    day the ad was created, YYYY-MM-DD or ""). When Meta can't answer, the last full read stands
+    in (with the error said) or the rows are empty."""
+    acct = str(account_id).removeprefix("act_")
+    if not acct:
+        return [], "No ad account is set up for the Creative DB."
+    key = f"lifetime:{acct}"
+    hit = _cached(key)
+    if hit is not None:
+        return hit, ""
+    until = dt.date.today()
+    since = until - dt.timedelta(days=LIFETIME_DAYS)
+    try:
+        raw = await _paged(f"act_{acct}/insights", {
+            "level": "ad", "fields": LIFETIME_FIELDS, "limit": 500,
+            "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()})}, ads_token())
+    except MetaReadError as e:
+        stale = _lifetime_good.get(acct)
+        if stale:
+            return stale[1], f"Meta couldn't be read just now ({e}); numbers are as of {_clock(stale[0])}."
+        return [], f"Meta couldn't be read just now ({e})."
+    created: dict[str, str] = {}
+    try:                                         # the day each ad was made: nice to have, never a reason to fail
+        for r in await _paged(f"act_{acct}/ads", {"fields": "id,created_time", "limit": 500}, ads_token()):
+            if r.get("id") and r.get("created_time"):
+                created[str(r["id"])] = str(r["created_time"])[:10]
+    except MetaReadError as e:
+        log.info("lifetime ads: creation days unavailable: %s", e)
+    rows = []
+    for r in raw:
+        ad_id = str(r.get("ad_id") or "")
+        if not ad_id:
+            continue
+        rows.append({
+            "account_id": acct, "campaign_id": r.get("campaign_id", ""), "campaign_name": r.get("campaign_name", ""),
+            "adset_id": r.get("adset_id", ""), "adset_name": r.get("adset_name", ""),
+            "ad_id": ad_id, "ad_name": r.get("ad_name", ""), "spend": _num(r.get("spend")),
+            "impressions": int(_num(r.get("impressions"))), "clicks": int(_num(r.get("clicks"))),
+            "link_clicks": int(_num(r.get("inline_link_clicks"))),
+            "video_3s": _action_total(r.get("actions"), "video_view"),
+            "thruplays": _action_total(r.get("video_thruplay_watched_actions")),
+            "created": created.get(ad_id, ""),
+        })
+    _lifetime_good[acct] = (time.time(), rows)
+    return _store(key, rows, ttl), ""
+
+
 async def purchases_by_age_gender(since: str, until: str) -> Optional[list[dict]]:
     """Meta's purchases by age band and gender across the ad accounts:
     [{"age", "gender", "n", "value", "spend"}]. None when an account can't be read."""

@@ -96,7 +96,7 @@ if (src.indexOf(hook) < 0) { console.error('hook line not found'); process.exit(
 src = src.replace(hook, '  globalThis.H = {renderPnl: renderPnl, renderFunnel: renderFunnel, ' +
   'renderCreatives: renderCreatives, renderOrders: renderOrders, renderAssists: renderAssists, ' +
   'renderApprovals: renderApprovals, renderHeader: renderHeader, decide: decide, S: S, secEl: secEl, ' +
-  'loadSection: loadSection, resendMsg: resendMsg, secBody: secBody, renderBackend: renderBackend, renderDatabase: renderDatabase};\n' + hook);
+  'loadSection: loadSection, resendMsg: resendMsg, secBody: secBody, renderBackend: renderBackend, renderDatabase: renderDatabase, renderCdb: renderCdb, CDB: CDB};\n' + hook);
 const els = {};
 function node(key) {
   const n = {key, id: key.charAt(0) === '#' ? key.slice(1) : '', dataset: {}, value: '', disabled: false, hidden: false,
@@ -145,6 +145,8 @@ const run = {
   assists: (d) => { H.renderAssists(d); return H.secBody('assists').innerHTML; },
   funnel: (d) => { H.S.funnel = 'meta'; H.renderFunnel(d); return H.secBody('funnel').innerHTML; },
   backend: (d) => { H.renderBackend(d); return {html: el('#beBody').innerHTML, badge: el('#beBadge').textContent, hidden: !!el('#beBadge').hidden}; },
+  cdb: (d) => { H.CDB.data = d.data; H.CDB.filter = d.filter || 'all'; H.CDB.open = d.open || ''; H.CDB.saved = d.saved || '';
+    H.renderCdb(); return {html: el('#cdbBody').innerHTML, badge: el('#cdbBadge').textContent, hidden: !!el('#cdbBadge').hidden}; },
   database: (d) => { H.renderDatabase(d); return {html: el('#dbBody').innerHTML, countries: el('#dbCountry').innerHTML}; },
   // The switch picks the group: [key, reply]. Switching redraws from the reply it already has.
   funnelView: (d) => { H.S.funnel = d[0]; H.renderFunnel(d[1]); return H.secBody('funnel').innerHTML; },
@@ -801,8 +803,9 @@ def test_assists_section_lists_each_assisting_ad_and_the_creatives_that_got_the_
     # Changed on purpose (F4): "Creatives that got the sale", not "Videos".
     assert _words(full[:full.index('<div class="as-row">')]) == [
         "Assisting", "ad", "Spend", "Creatives", "that", "got", "the", "sale", "Assists"]
-    # (Nov 17 2026) The Agents tab is about the video agents' videos; everywhere else stays "creatives".
-    assert "Videos" not in full and "videos" not in PAGE[:PAGE.index("// --- the Agents tab")].lower()
+    # (Nov 17 2026) The Agents tab was about the video agents' videos; everywhere else stays "creatives".
+    # (Nov 30 2026) The Agents tab is gone; the same check reads up to where it used to sit.
+    assert "Videos" not in full and "videos" not in PAGE[:PAGE.index("// --- the Creative DB tab")].lower()
     rows = full.split('<div class="as-row">')[1:]
     assert len(rows) == 2
     first = rows[0]
@@ -940,7 +943,7 @@ def test_the_creative_tracker_has_its_own_tab_between_tracking_and_the_pnl():
     # The creative tracker app itself, framed and loaded on first open; a link can open it (view=creative).
     assert '<iframe id="creativeFrame" title="Creative tracker" referrerpolicy="no-referrer"></iframe>' in page
     assert "f.setAttribute('src', S.creativeUrl)" in page and "S.creativeUrl = data.creative_url" in page
-    assert "var VIEWS = ['notes', 'creative', 'emails', 'pnl', 'corehub', 'database', 'backend', 'backendb', 'agents', 'evoria', 'account'];" in page
+    assert "var VIEWS = ['notes', 'creative', 'emails', 'pnl', 'corehub', 'database', 'backend', 'backendb', 'creativedb', 'evoria', 'account'];" in page
     # (Oct 18 2026) Emails, Klaviyo's flows and the email sales, where the Loom tab was (Loom lives on at
     # the creative app's /loom).
     assert '<button type="button" class="apptab" id="tabEmails" aria-pressed="false">Emails</button>' in page
@@ -1098,3 +1101,96 @@ def test_database_tab_shows_five_at_a_time_and_europe_as_one(tmp_path):
     assert h.count('data-label="Order"') == 5 and "Show 5 more (7 left)" in h and 'id="dbMoreRecords"' in h
     assert "started in the quiz" in h and "sperm 2 \u203a top \u203a New Sales Ad" in h
     assert "SpermFuel+ (12)" in out["countries"] or "SpermFuel+ (12)" in html.unescape(out["html"]) or True   # the product list is filled once
+
+
+def test_creative_db_tab_replaces_the_agents_tab():
+    # (Nov 30 2026) Marwan: the Agents tab goes (nothing reads it), a Creative DB tab takes the top bar's place.
+    page = hub_page.HUB_HTML
+    assert 'id="tabAgents"' not in page and 'id="agentsApp"' not in page and "loadAgents" not in page
+    assert "/hub/api/agents" not in page
+    assert ('<button type="button" class="apptab" id="tabCreativeDb" aria-pressed="false">Creative DB'
+            '<span class="tabn" id="cdbBadge" hidden></span></button>') in page
+    order = [page.index('id="%s"' % t) for t in ("tabCreative", "tabCreativeDb", "tabDatabase")]
+    assert order == sorted(order)                       # beside Creatives; the old Database (orders) tab stays as it was
+    assert ">Database</button>" in page
+    assert '<section class="be-app" id="creativeDbApp" hidden aria-label="Creative DB">' in page
+    assert "showView('creativedb');" in page and "['tabCreativeDb', cdbv]" in page and "if (cdbv) loadCdb();" in page
+    # One plain table, the filter chips, the count on the tab, the row that opens in place.
+    for head in ("Ad", "Why", "Spend", "Sales", "ROAS", "CPA", "CTR", "Hook rate", "Hold rate", "Live since", "Status"):
+        assert f"<th>{head}</th>" in page or f'<th class="num">{head}</th>' in page, head
+    for chip in ("All", "Needs breakdown", "Broken down", "Iterating", "Retired"):
+        assert f">{chip}</button>" in page
+    assert "/hub/api/creative-db?count=1" in page and "loadCdbBadge();" in page
+    assert "Add iteration" in page and "<h4>Iterations</h4>" in page
+    # The endpoints the tab calls.
+    for path in ("/hub/api/creative-db'", "/hub/api/creative-db/scan", "/iterations"):
+        assert path in page, path
+
+
+def _cdb_data():
+    n1 = {"spend": 585.0, "sales": 21, "revenue": 1190.0, "roas": 2.03, "cpa": 27.86, "ctr": 3.4, "impressions": 90000,
+          "hook_rate": 31.2, "hold_rate": 18.5, "live_since": "2026-11-03"}
+    child = {"spend": 40.0, "sales": 1, "revenue": 59.95, "roas": 1.5, "cpa": 40.0, "ctr": 4.2, "impressions": 4000,
+             "hook_rate": None, "hold_rate": None, "live_since": "2026-11-28"}
+    base = {"adset_name": "Broad <b>", "campaign_name": "Organs", "thumbnail": "https://cdn.example/t.jpg",
+            "link": "https://fb.example/p", "flagged_at": 1.0, "backfilled": True, "hook": 'It was "him"', "angle": "the reveal",
+            "opening": "podcast clip", "avatar": "low count", "format": "stitch/react", "notes": "keep the clip", "updated_at": 2.0}
+    rows = [
+        {**base, "ad_id": "1", "ad_name": "It was HIM <script>", "why": [{"key": "spend", "label": "$100+ spend", "detail": "$585.00 spent",
+                                                                       "date": "2026-11-30"}, {"key": "sales", "label": "3+ sales"}],
+         "status": "broken down", "numbers": n1,
+         "iterations": [{"id": 7, "parent_ad_id": "1", "type": "new hook", "name": "Hook B", "child_ad_id": "2", "notes": "",
+                         "child_name": "Hook B live", "child": child},
+                        {"id": 8, "parent_ad_id": "1", "type": "format swap", "name": "Walking", "child_ad_id": None, "notes": "",
+                         "child_name": "", "child": None}]},
+        {**base, "ad_id": "3", "ad_name": "Static", "why": [{"key": "ctr", "label": "CTR over 9%"}], "status": "to break down",
+         "thumbnail": "javascript:alert(1)", "link": "", "numbers": {**n1, "hook_rate": None, "hold_rate": None, "sales": None,
+                                                                    "roas": None, "cpa": None, "live_since": None},
+         "iterations": []},
+    ]
+    lists = {"angle": ["shame", "the reveal"], "opening": ["podcast clip"], "avatar": ["low count"], "format": ["stitch/react"],
+             "status": ["to break down", "broken down", "iterating", "retired"],
+             "iteration_type": ["new hook", "new body"]}
+    return {"rows": rows, "needs": 1, "lists": lists, "error": ""}
+
+
+@needs_node
+def test_creative_db_table_filters_and_the_row_that_opens_in_place(tmp_path):
+    data = _cdb_data()
+    closed, opened, needs, empty = _render(tmp_path, [
+        ["cdb", {"data": data}],
+        ["cdb", {"data": data, "open": "1", "saved": "1"}],
+        ["cdb", {"data": data, "filter": "to break down"}],
+        ["cdb", {"data": {**data, "rows": [], "needs": 0}}],
+    ], raw=True)
+    h = closed["html"]
+    # One plain table: the 11 columns Marwan listed, the numbers formatted, blanks as dashes.
+    assert [m for m in re.findall(r"<th[^>]*>([^<]+)</th>", h)] == [
+        "Ad", "Why", "Spend", "Sales", "ROAS", "CPA", "CTR", "Hook rate", "Hold rate", "Live since", "Status"]
+    assert "$585.00" in h and "21" in h and "2.03x" in h and "$27.86" in h and "3.4%" in h and "31.2%" in h and "18.5%" in h
+    assert "Nov 3, 26" in h
+    assert "$100+ spend, 3+ sales" in h and "CTR over 9%" in h
+    # Everything that came from Meta is escaped; a thumbnail that isn't a web address is not used as one.
+    assert "<script>" not in h and "It was HIM &lt;script&gt;" in h and "Broad &lt;b&gt;" in h
+    assert 'src="https://cdn.example/t.jpg"' in h and "javascript:alert" not in h
+    assert 'href="https://fb.example/p"' in h and 'rel="noopener noreferrer"' in h
+    assert closed["badge"] == "1" and closed["hidden"] is False
+    assert "cdb-detail" not in h                                  # rows are closed until clicked
+    # Opened in place: the fields as dropdowns for the lists and text inputs for hook and notes, then Save.
+    o = opened["html"]
+    assert o.count('class="cdb-detail"') == 1 and '<select data-f="angle">' in o and '<option selected>the reveal</option>' in o
+    for field in ("opening", "avatar", "format", "status"):
+        assert f'<select data-f="{field}">' in o
+    assert '<input type="text" data-f="hook"' in o and 'value="It was &quot;him&quot;"' in o and '<textarea data-f="notes"' in o
+    assert 'data-act="save">Save</button><span class="cdb-saved">Saved</span>' in o
+    # The Iterations sub-table: Type, Name, Ad, Spend, Sales, ROAS, CTR; the child's own numbers once it is live.
+    assert "<h4>Iterations</h4>" in o
+    sub = o[o.index('class="tbl cdb-iters"'):]
+    assert re.findall(r"<th[^>]*>([^<]+)</th>", sub) == ["Type", "Name", "Ad", "Spend", "Sales", "ROAS", "CTR"]
+    assert "Hook B live" in sub and "$40.00" in sub and "1.50x" in sub and "4.2%" in sub
+    assert 'data-link="8"' in sub                                  # not live yet: a box for its ad id
+    assert 'data-it="type"' in sub and 'data-it="name"' in sub and 'data-act="add">Add iteration</button>' in sub
+    assert '<option value="">Type</option><option>new hook</option><option>new body</option>' in sub
+    # The filter shows one status; an empty table says so.
+    assert needs["html"].count('class="cdb-row') == 1 and "Static" in needs["html"] and "It was HIM" not in needs["html"]
+    assert "No ad has crossed a rule yet." in empty["html"] and empty["badge"] == "0" and empty["hidden"] is True

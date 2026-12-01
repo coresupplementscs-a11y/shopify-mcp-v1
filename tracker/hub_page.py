@@ -147,40 +147,29 @@ button{font:inherit;color:inherit}
 .askbar input{flex:1;min-width:0;height:34px;border:0;background:transparent;color:var(--text);font:inherit;font-size:14px;outline:none}
 .askbar input::placeholder{color:var(--faint)}
 .agent-app{padding:0 24px 24px}
-.agents-app{padding:0 24px 48px}
-.agp{max-width:1200px;margin:0 auto}
-.agp h3{font-size:15px;font-weight:600;letter-spacing:-.01em;margin:36px 0 4px}
-.agp h4{font-size:13px;font-weight:600;color:var(--muted);margin:20px 0 0}
-.agp-note{color:var(--muted);font-size:12px;margin:8px 0 0}
-.agp-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:20px}
-.agp-cards .kpi{gap:0}
-.agp-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
-.agp-stat .k{font-size:11px;color:var(--dim)}
-.agp-stat .v{font-size:15px;font-weight:600;margin-top:3px;white-space:nowrap}
-.agp-ar{display:inline-block;font-size:12px;font-weight:500;letter-spacing:0;margin-left:8px;white-space:nowrap;vertical-align:middle}
-.agp-stat .agp-ar{margin-left:0;display:block;margin-top:2px}
-.agp-ar.good{color:var(--ok)}.agp-ar.bad{color:var(--fail)}.agp-ar.flat{color:var(--muted)}
-.agp-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:12px}
-.agp-links a,.agp a.lnk{color:var(--text);text-decoration:underline;text-decoration-color:var(--line-3);text-underline-offset:3px}
-.agp-charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:10px}
-.agp-chart{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:14px 14px 10px;min-width:0}
-.agp-chart .t{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
-.agp-chart .t b{color:var(--text);font-weight:600}
-.agp-chart svg{display:block;width:100%;height:auto;margin-top:8px;overflow:visible}
-.agp-chart svg text{font-size:10px;fill:var(--dim)}
-.agp-chart svg text.lbl{fill:var(--muted)}
-.agp-chart .hit{fill:transparent;cursor:default}
-.agp-leg{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted);margin-top:6px}
-.agp-leg i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
-.agp-chart details{margin-top:6px;font-size:12px;color:var(--muted)}
-.agp-chart summary{cursor:pointer}
-.agp-chart details table{width:100%;border-collapse:collapse;margin-top:6px}
-.agp-chart details th,.agp-chart details td{padding:3px 4px;text-align:right;border-bottom:1px solid var(--line);font-weight:400}
-.agp-chart details th:first-child,.agp-chart details td:first-child{text-align:left}
-.agp-badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;border-radius:6px;padding:2px 7px;border:1px solid var(--line-2);white-space:nowrap}
-.agp-badge.won{color:var(--ok)}.agp-badge.lost{color:var(--fail)}.agp-badge.open{color:var(--muted)}
-.agp .tbl .sm{color:var(--muted);font-size:12px;margin-top:3px}
-@media (max-width:900px){.agp-cards{grid-template-columns:1fr}}
+/* the Creative DB tab: one plain table, a row opens in place */
+.cdb-th{display:block;flex:0 0 auto;width:40px;height:40px;border-radius:6px;object-fit:cover;background:var(--card);border:1px solid var(--line)}
+.cdb-ad{display:flex;gap:10px;align-items:center;min-width:0}
+.cdb-ad .v{min-width:0}
+.cdb-ad .cdb-name{font-weight:600;overflow-wrap:anywhere}
+.cdb-ad .sm,.cdb-sub{color:var(--dim);font-size:12px;margin-top:2px}
+.cdb tr.cdb-row{cursor:pointer}
+.cdb tr.cdb-row.open td{background:#0d0d0d}
+.cdb a.cdb-link{color:var(--dim);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+.cdb tr.cdb-detail td,.cdb tr.cdb-detail:hover td{background:var(--bg);padding:16px 12px 20px;white-space:normal}
+.cdb-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.cdb-form label{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);min-width:0}
+.cdb-form .wide{grid-column:1/-1}
+.cdb-form input,.cdb-form select,.cdb-form textarea,.cdb-in{height:34px;border:1px solid var(--line-2);border-radius:8px;background:var(--raised);color:var(--text);color-scheme:dark;font:inherit;font-size:13px;letter-spacing:0;text-transform:none;padding:0 10px;min-width:0}
+.cdb-form textarea{height:auto;min-height:60px;padding:8px 10px;resize:vertical}
+.cdb-form input:focus,.cdb-form select:focus,.cdb-form textarea:focus,.cdb-in:focus{outline:none;border-color:var(--line-3)}
+.cdb-act{display:flex;gap:12px;align-items:center;grid-column:1/-1}
+.cdb-saved{color:var(--ok);font-size:12.5px}
+.cdb-iters{margin-top:6px}
+.cdb-detail h4{font-size:13px;font-weight:600;color:var(--muted);margin:22px 0 0}
+.cdb-in{width:120px;height:30px}
+.cdb-add td{vertical-align:middle}
+.cdb-add input,.cdb-add select{height:30px;width:100%;border:1px solid var(--line-2);border-radius:8px;background:var(--raised);color:var(--text);color-scheme:dark;font:inherit;font-size:13px;padding:0 8px}
 .ag-wrap{max-width:860px;margin:0 auto;display:flex;flex-direction:column;min-height:calc(100vh - 120px)}
 .ag-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:24px 0 16px;border-bottom:1px solid var(--line)}
 .ag-head .sub{margin-top:6px}
@@ -771,6 +760,10 @@ footer a,.linkbtn{color:var(--dim)}
   .ads tr.more td{display:block;padding:0;border:0}
   .ads tr.more td::before{content:none}
   .orders .items,.adpath,.orders .chips,.rs,.err-small{max-width:none}
+  .cdb-form{grid-template-columns:1fr 1fr}
+  .tbl.cdb tr.cdb-detail{padding:12px}
+  .tbl.cdb tr.cdb-detail td{display:block}
+  .tbl.cdb tr.cdb-detail td::before{content:none}
 }
 @media (max-width:480px){
   #presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -787,10 +780,10 @@ footer a,.linkbtn{color:var(--dim)}
     <button type="button" class="apptab" id="tabPnl" aria-pressed="false">P&amp;L</button>
     <button type="button" class="apptab" id="tabCoreHub" aria-pressed="false">Core Hub</button>
     <button type="button" class="apptab" id="tabCreative" aria-pressed="false">Creatives</button>
+    <button type="button" class="apptab" id="tabCreativeDb" aria-pressed="false">Creative DB<span class="tabn" id="cdbBadge" hidden></span></button>
     <button type="button" class="apptab" id="tabDatabase" aria-pressed="false">Database</button>
     <button type="button" class="apptab" id="tabBackend" aria-pressed="false">Backend<span class="tabn" id="beBadge" hidden></span></button>
     <button type="button" class="apptab" id="tabEmails" aria-pressed="false">Emails</button>
-    <button type="button" class="apptab" id="tabAgents" aria-pressed="false">Agents</button>
     <button type="button" class="apptab" id="tabEvoria" aria-pressed="false" hidden>Evoria</button>
     <button type="button" class="apptab" id="tabAccount" aria-pressed="false" hidden>leggings</button>
   </nav>
@@ -1107,14 +1100,23 @@ footer a,.linkbtn{color:var(--dim)}
     <div class="ag-foot" id="agFoot"></div>
   </div>
 </section>
-<section class="agents-app" id="agentsApp" hidden aria-label="Agents">
-  <div class="agp">
-    <div class="ag-head">
-      <div><h2>Agents</h2><div class="sub">How each of your AI agents performs, and whether it is getting better. Results are this hub's numbers: Meta's delivery and the tracker's store sales.</div></div>
-      <button class="btn sm" type="button" id="agpRefresh">Refresh</button>
+<section class="be-app" id="creativeDbApp" hidden aria-label="Creative DB">
+  <div class="be-wrap">
+    <div class="be-head">
+      <div><h2>Creative DB</h2><div class="sub">Every ad that earned a breakdown: over $100 spent, 3 or more store sales, or a link CTR over 9%. Numbers are lifetime, from Meta and the tracker's own sales.</div></div>
+      <div class="row">
+        <div class="seg" id="cdbFilter" role="group" aria-label="Show">
+          <button type="button" data-cdb="all" aria-pressed="true">All</button>
+          <button type="button" data-cdb="to break down" aria-pressed="false">Needs breakdown</button>
+          <button type="button" data-cdb="broken down" aria-pressed="false">Broken down</button>
+          <button type="button" data-cdb="iterating" aria-pressed="false">Iterating</button>
+          <button type="button" data-cdb="retired" aria-pressed="false">Retired</button>
+        </div>
+        <button class="btn sm" type="button" id="cdbScan">Check for new ads</button>
+      </div>
     </div>
-    <div class="sec-msg" id="agpMsg"></div>
-    <div id="agpBody"><p class="agp-note">Loading&hellip;</p></div>
+    <div class="sec-msg" id="cdbMsg"></div>
+    <div class="be-body" id="cdbBody"><div class="empty">Loading&hellip;</div></div>
   </div>
 </section>
 <footer id="hubFooter"><span id="updated">Loading&hellip;</span> &middot; <button class="linkbtn" type="button" id="refreshBtn">Refresh</button> &middot; <a href="/hub/logout">Log out</a><div class="foot-note">Refreshes every minute while this tab is open.</div></footer>
@@ -1727,6 +1729,7 @@ var PNL = (function () {
   }
   function loadAll() {
     loadBeAlerts();                                   // the count on the Backend tab, cheap, every minute
+    loadCdbBadge();                                   // the count on the Creative DB tab, cheap too
     if (S.view === 'backend' || S.view === 'backendb') backendShow();
     if (S.view === 'database') loadDatabase();
     if (S.view === 'emails') loadEmails();
@@ -1744,7 +1747,7 @@ var PNL = (function () {
   }
 
   // --- ranges, grouping and the URL hash ----------------------------------
-  var VIEWS = ['notes', 'creative', 'emails', 'pnl', 'corehub', 'database', 'backend', 'backendb', 'agents', 'evoria', 'account'];   // besides 'hub', the tabs a link can open
+  var VIEWS = ['notes', 'creative', 'emails', 'pnl', 'corehub', 'database', 'backend', 'backendb', 'creativedb', 'evoria', 'account'];   // besides 'hub', the tabs a link can open
   function readHash() {
     var p = new URLSearchParams(location.hash.replace(/^#/, ''));
     var r = p.get('range'), q = p.get('pnl');
@@ -3267,7 +3270,7 @@ var PNL = (function () {
     var pnl = S.view === 'pnl', ag = S.view === 'agent', hub = S.view === 'hub', cr = S.view === 'creative';
     var ch = S.view === 'corehub', be = S.view === 'backend', dbv = S.view === 'database', em = S.view === 'emails';
     var beb = S.view === 'backendb';
-    var ev = S.view === 'evoria', ac = S.view === 'account', ags = S.view === 'agents';
+    var ev = S.view === 'evoria', ac = S.view === 'account', cdbv = S.view === 'creativedb';
     var nt = S.view === 'notes';
     document.getElementById('notesApp').hidden = !nt;
     document.getElementById('tabNotes').classList.toggle('on', nt);
@@ -3284,8 +3287,8 @@ var PNL = (function () {
     document.getElementById('backendApp').hidden = !(be || beb);
     document.getElementById('databaseApp').hidden = !dbv;
     document.getElementById('agentApp').hidden = !ag;
-    document.getElementById('agentsApp').hidden = !ags;
-    [['tabHub', hub], ['tabCreative', cr], ['tabEmails', em], ['tabEvoria', ev], ['tabAccount', ac], ['tabPnl', pnl], ['tabCoreHub', ch], ['tabDatabase', dbv], ['tabBackend', be || beb], ['tabAgents', ags]].forEach(function (t) {
+    document.getElementById('creativeDbApp').hidden = !cdbv;
+    [['tabHub', hub], ['tabCreative', cr], ['tabCreativeDb', cdbv], ['tabEmails', em], ['tabEvoria', ev], ['tabAccount', ac], ['tabPnl', pnl], ['tabCoreHub', ch], ['tabDatabase', dbv], ['tabBackend', be || beb]].forEach(function (t) {
       var b = document.getElementById(t[0]);
       b.classList.toggle('on', t[1]);
       b.setAttribute('aria-pressed', t[1] ? 'true' : 'false');
@@ -3299,7 +3302,7 @@ var PNL = (function () {
     if (be || beb) backendShow();
     if (dbv) loadDatabase();
     if (ag) openAgent();
-    if (ags) loadAgents(false);
+    if (cdbv) loadCdb();
     writeHash();
   }
   // The P&L's address comes with the first P&L numbers (the server's PNL_URL); the app loads once
@@ -3351,8 +3354,7 @@ var PNL = (function () {
   document.getElementById('tabDatabase').addEventListener('click', function () { showView('database'); window.scrollTo(0, 0); });
   // The Backend tab opens Backend B; its title is a dropdown to Backend C, the old one (Oct 23 2026).
   document.getElementById('tabBackend').addEventListener('click', function () { showView('backendb'); window.scrollTo(0, 0); });
-  document.getElementById('tabAgents').addEventListener('click', function () { showView('agents'); window.scrollTo(0, 0); });
-  document.getElementById('agpRefresh').addEventListener('click', function () { loadAgents(true); });
+  document.getElementById('tabCreativeDb').addEventListener('click', function () { showView('creativedb'); window.scrollTo(0, 0); });
   document.getElementById('beVersion').addEventListener('change', function (ev) { showView(ev.target.value === 'backend' ? 'backend' : 'backendb'); });
 
   // --- the Backend tab: deliveries, refunds and chargebacks -------------------------------
@@ -4039,202 +4041,184 @@ var PNL = (function () {
     f.textContent = st.cap ? 'Today: $' + (+st.spent_today || 0).toFixed(2) + ' of the $' + (+st.cap).toFixed(2) + ' daily agent budget'
                            : 'Today: $' + (+st.spent_today || 0).toFixed(2) + ' on the agent';
   }
-  // --- the Agents tab: how each AI agent performs and whether it is getting better (agents.py) ---
-  var AGP = {at: 0, busy: false};
-  var AGP_SERIES = ['#3987e5', '#d95926'];        // categorical slots 1 and 2, checked on this dark surface
-  function agpVal(v, f) {
-    if (!isNum(v)) return '-';
-    if (f === 'pct') return Math.round(+v * 100) + '%';
-    if (f === 'usd') return money(v);
-    if (f === 'int') return num(Math.round(+v));
-    return (+v).toLocaleString('en-US', {maximumFractionDigits: 1});
+  // --- the Creative DB tab: ads that earned a breakdown, and the iterations tried on them (creative_db.py) ---
+  var CDB = {data: null, filter: 'all', open: '', saved: '', seq: 0};
+  var CDB_PICKS = [['angle', 'Angle'], ['opening', 'Opening'], ['avatar', 'Avatar'], ['format', 'Format']];
+  function cdbSetBadge(n) {
+    var b = document.getElementById('cdbBadge');
+    n = isNum(n) ? +n : 0;
+    b.hidden = !n;
+    b.textContent = n > 99 ? '99+' : String(n);
+    b.setAttribute('title', n ? plural(n, 'ad needs', 'ads need') + ' a breakdown' : '');
   }
-  function agpArrow(c) {
-    if (!c || !c.direction) return '';
-    var tip = 'Last 30 days ' + agpVal(c.last30, c.format) + ' vs the 30 before ' + agpVal(c.prior30, c.format);
-    if (c.direction === 'flat') return '<span class="agp-ar flat" title="' + esc(tip) + '">&rarr; same</span>';
-    var up = c.direction === 'up';
-    return '<span class="agp-ar ' + (c.better ? 'good' : 'bad') + '" title="' + esc(tip) + '">' +
-      (up ? '&#9650;' : '&#9660;') + ' ' + (c.better ? 'better' : 'worse') + '</span>';
+  function loadCdbBadge() {
+    return api('/hub/api/creative-db?count=1').then(function (d) { cdbSetBadge(d.needs); }).catch(function () { /* the badge keeps its last count */ });
   }
-  function agpCard(a) {
-    var h = a.headline || {};
-    var stats = (a.stats || []).map(function (st) {
-      return '<div class="agp-stat"><div class="k">' + esc(st.label) + '</div><div class="v">' + agpVal(st.value, st.format) +
-        '</div>' + agpArrow(st.compare) + '</div>';
+  function cdbDay(d) {
+    var p = String(d || '').split('-');
+    if (p.length !== 3) return '-';
+    return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: '2-digit'});
+  }
+  function cdbPct(v) { return isNum(v) ? (+v).toFixed(1) + '%' : '-'; }
+  function cdbOpts(list, cur, blank) {
+    return (blank ? '<option value="">' + esc(blank) + '</option>' : '') + (list || []).map(function (x) {
+      return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>';
     }).join('');
-    var links = [];
-    var rl = a.reports_links || {};
-    if (rl.daily) links.push('<a href="' + esc(rl.daily) + '" target="_blank" rel="noopener">Daily report</a>');
-    if (rl.weekly) links.push('<a href="' + esc(rl.weekly) + '" target="_blank" rel="noopener">Weekly report</a>');
-    var foot = a.last_report ? 'Last report ' + esc(a.last_report) : 'No reports yet';
-    if (a.top_angle) foot += ' &middot; top angle: ' + esc(a.top_angle);
-    return '<div class="kpi"><div class="k-label">' + esc(a.name) + '</div>' +
-      '<div class="k-val">' + agpVal(h.value, h.format) + agpArrow(h.compare) + '</div>' +
-      '<div class="k-sub">' + esc(h.label || '') + '</div>' +
-      '<div class="agp-stats">' + stats + '</div>' +
-      '<div class="k-sub">' + foot + '</div>' +
-      (links.length ? '<div class="agp-links">' + links.join('') + '</div>' : '') + '</div>';
   }
-  function agpImproving(list) {
-    var rows = [];
-    list.forEach(function (ag) {
-      (ag.lines || []).forEach(function (ln, i) {
-        var ch = ln.direction ? agpArrow(ln) : '<span class="agp-ar flat">not enough reports</span>';
-        rows.push('<tr><td data-label="Agent">' + (i === 0 ? esc(ag.name) : '<span class="sm">' + esc(ag.name) + '</span>') + '</td><td data-label="Measure">' + esc(ln.label) +
-          '</td><td class="num" data-label="Last 30 days">' + agpVal(ln.last30, ln.format) +
-          '</td><td class="num" data-label="30 days before">' + agpVal(ln.prior30, ln.format) +
-          '</td><td class="num" data-label="Change">' + ch + '</td></tr>');
-      });
+  function cdbCell(label, html, cls) {
+    return '<td' + (cls ? ' class="' + cls + '"' : '') + ' data-label="' + esc(label) + '">' + html + '</td>';
+  }
+  function cdbRow(r) {
+    var n = r.numbers || {};
+    var img = webUrl(r.thumbnail) ? '<img class="cdb-th" src="' + esc(r.thumbnail) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="cdb-th"></span>';
+    var link = webUrl(r.link) ? '<a class="cdb-link" href="' + esc(r.link) + '" target="_blank" rel="noopener noreferrer">open ad</a>' : '';
+    var ad = '<div class="cdb-ad">' + img + '<div class="v"><div class="cdb-name">' + esc(r.ad_name || ('Ad ' + r.ad_id)) + '</div>' +
+      '<div class="sm">' + esc(r.adset_name || '') + (r.adset_name && link ? ' \u00b7 ' : '') + link + '</div></div></div>';
+    var why = (r.why || []).map(function (w) { return esc(w.label); }).join(', ');
+    var tip = (r.why || []).map(function (w) { return (w.detail || w.label) + (w.date ? ' (' + w.date + ')' : ''); }).join('; ');
+    var status = '<span class="chip' + (r.status === 'to break down' ? ' on' : '') + '">' + esc(r.status) + '</span>';
+    return '<tr class="cdb-row' + (CDB.open === r.ad_id ? ' open' : '') + '" data-ad="' + esc(r.ad_id) + '">' +
+      cdbCell('Ad', ad) + cdbCell('Why', '<span title="' + esc(tip) + '">' + why + '</span>') +
+      cdbCell('Spend', esc(money(n.spend)), 'num') + cdbCell('Sales', esc(num(n.sales)), 'num') +
+      cdbCell('ROAS', esc(roas(n.roas)), 'num') + cdbCell('CPA', esc(money(n.cpa)), 'num') +
+      cdbCell('CTR', esc(cdbPct(n.ctr)), 'num') + cdbCell('Hook rate', esc(cdbPct(n.hook_rate)), 'num') +
+      cdbCell('Hold rate', esc(cdbPct(n.hold_rate)), 'num') + cdbCell('Live since', esc(cdbDay(n.live_since))) +
+      cdbCell('Status', status) + '</tr>';
+  }
+  function cdbIterRow(it) {
+    var c = it.child || {};
+    var ad = it.child_ad_id ? esc(it.child_name || ('Ad ' + it.child_ad_id))
+      : '<input class="cdb-in" type="text" inputmode="numeric" placeholder="live ad id" data-link="' + esc(it.id) + '" aria-label="The ad id once it is live in Meta">';
+    var live = !!it.child_ad_id;
+    return '<tr>' + cdbCell('Type', esc(it.type)) + cdbCell('Name', esc(it.name)) + cdbCell('Ad', ad) +
+      cdbCell('Spend', live ? esc(money(c.spend)) : '-', 'num') + cdbCell('Sales', live ? esc(num(c.sales)) : '-', 'num') +
+      cdbCell('ROAS', live ? esc(roas(c.roas)) : '-', 'num') + cdbCell('CTR', live ? esc(cdbPct(c.ctr)) : '-', 'num') + '</tr>';
+  }
+  function cdbDetail(r, L) {
+    var picks = CDB_PICKS.map(function (p) {
+      return '<label>' + p[1] + '<select data-f="' + p[0] + '">' + cdbOpts(L[p[0]], r[p[0]], '-') + '</select></label>';
+    }).join('');
+    var form = '<div class="cdb-form" id="cdbForm">' +
+      '<label class="wide">Hook (the first line or first 3 seconds, word for word)<input type="text" data-f="hook" maxlength="2000" value="' + esc(r.hook) + '"></label>' +
+      picks + '<label>Status<select data-f="status">' + cdbOpts(L.status, r.status, '') + '</select></label>' +
+      '<label class="wide">Notes<textarea data-f="notes" maxlength="4000" rows="2">' + esc(r.notes) + '</textarea></label>' +
+      '<div class="cdb-act"><button type="button" class="btn primary sm" data-act="save">Save</button>' +
+      (CDB.saved === r.ad_id ? '<span class="cdb-saved">Saved</span>' : '') + '</div></div>';
+    var its = (r.iterations || []).map(cdbIterRow).join('');
+    var add = '<tr class="cdb-add"><td data-label="Type"><select data-it="type">' + cdbOpts(L.iteration_type, '', 'Type') + '</select></td>' +
+      '<td data-label="Name"><input type="text" data-it="name" maxlength="300" placeholder="What changes"></td>' +
+      '<td data-label="" colspan="5"><button type="button" class="btn sm" data-act="add">Add iteration</button></td></tr>';
+    var table = '<div class="tbl-wrap"><table class="tbl cdb-iters"><thead><tr><th>Type</th><th>Name</th><th>Ad</th><th class="num">Spend</th>' +
+      '<th class="num">Sales</th><th class="num">ROAS</th><th class="num">CTR</th></tr></thead><tbody>' + its + add + '</tbody></table></div>';
+    return '<tr class="cdb-detail"><td colspan="11">' + form + '<h4>Iterations</h4>' + table + '</td></tr>';
+  }
+  function renderCdb() {
+    var d = CDB.data, body = document.getElementById('cdbBody');
+    if (!d) return;
+    cdbSetBadge(d.needs);
+    document.querySelectorAll('#cdbFilter button').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-cdb') === CDB.filter ? 'true' : 'false');
     });
-    return '<div class="lst"><table class="tbl"><thead><tr><th>Agent</th><th>Measure</th><th class="num">Last 30 days</th>' +
-      '<th class="num">30 days before</th><th class="num">Change</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+    var rows = (d.rows || []).filter(function (r) { return CDB.filter === 'all' || r.status === CDB.filter; });
+    if (!rows.length) {
+      body.innerHTML = '<div class="empty">' + ((d.rows || []).length ? 'No ads with this status.' : 'No ad has crossed a rule yet.') + '</div>';
+      return;
+    }
+    body.innerHTML = '<div class="lst"><div class="tbl-wrap"><table class="tbl cdb"><thead><tr><th>Ad</th><th>Why</th><th class="num">Spend</th>' +
+      '<th class="num">Sales</th><th class="num">ROAS</th><th class="num">CPA</th><th class="num">CTR</th><th class="num">Hook rate</th>' +
+      '<th class="num">Hold rate</th><th>Live since</th><th>Status</th></tr></thead><tbody>' +
+      rows.map(function (r) { return cdbRow(r) + (CDB.open === r.ad_id ? cdbDetail(r, d.lists || {}) : ''); }).join('') +
+      '</tbody></table></div></div>';
   }
-  function agpWeek(w) {
-    var d = new Date(w + 'T12:00:00');
-    return d.toLocaleDateString('en-US', {month: 'short', day: 'numeric'});
+  function cdbError(e, what) {
+    if (e && e.leaving) return;
+    document.getElementById('cdbMsg').innerHTML = '<div class="errbox"><span>' + esc(what + ' ' + sentence(e && e.message ? e.message : 'unknown error')) + '</span></div>';
   }
-  // One measure per chart (two only where they share a scale), one y axis from 0, weekly points.
-  function agpChart(title, weeks, series, fmt) {
-    var W = 300, H = 120, L = 6, R = 40, T = 10, B = 20;
-    var vals = [];
-    series.forEach(function (s) { s.values.forEach(function (v) { if (isNum(v)) vals.push(+v); }); });
-    var last = series.map(function (s) {
-      for (var i = s.values.length - 1; i >= 0; i--) if (isNum(s.values[i])) return s.values[i];
-      return null;
+  function loadCdb() {
+    var seq = ++CDB.seq, msg = document.getElementById('cdbMsg');
+    return api('/hub/api/creative-db').then(function (d) {
+      if (seq !== CDB.seq) return;
+      CDB.data = d;
+      msg.innerHTML = d.error ? '<div class="errbox"><span>' + esc(sentence(d.error)) + '</span></div>' : '';
+      renderCdb();
+    }).catch(function (e) {
+      if (seq !== CDB.seq) return;
+      if (!CDB.data) document.getElementById('cdbBody').innerHTML = '';
+      cdbError(e, 'Couldn\'t load the Creative DB:');
     });
-    var head = '<div class="t"><span>' + esc(title) + '</span>' +
-      (series.length === 1 ? '<b>' + agpVal(last[0], fmt) + '</b>' : '') + '</div>';
-    if (!vals.length) return '<div class="agp-chart">' + head + '<p class="agp-note">No reports in these 12 weeks.</p></div>';
-    var max = Math.max.apply(null, vals);
-    if (fmt === 'pct') max = Math.max(max, 1); else max = max > 0 ? max * 1.15 : 1;
-    var x = function (i) { return L + (W - L - R) * (weeks.length > 1 ? i / (weeks.length - 1) : 0.5); };
-    var y = function (v) { return T + (H - T - B) * (1 - (+v) / max); };
-    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(title) + ', weekly">' +
-      '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(0) + '" y2="' + y(0) + '" stroke="#262626" stroke-width="1"/>' +
-      '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(max) + '" y2="' + y(max) + '" stroke="#1f1f1f" stroke-width="1"/>' +
-      '<text x="' + (W - R + 4) + '" y="' + (y(max) + 3) + '">' + esc(agpVal(max, fmt)) + '</text>' +
-      '<text x="' + (W - R + 4) + '" y="' + (y(0) + 3) + '">0</text>' +
-      '<text x="' + L + '" y="' + (H - 4) + '">' + esc(agpWeek(weeks[0])) + '</text>' +
-      '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end">' + esc(agpWeek(weeks[weeks.length - 1])) + '</text>';
-    series.forEach(function (s, k) {
-      var col = AGP_SERIES[k], seg = [], segs = [];
-      s.values.forEach(function (v, i) {
-        if (isNum(v)) seg.push(x(i).toFixed(1) + ',' + y(v).toFixed(1));
-        else if (seg.length) { segs.push(seg); seg = []; }
-      });
-      if (seg.length) segs.push(seg);
-      segs.forEach(function (sg) {
-        if (sg.length > 1) svg += '<polyline points="' + sg.join(' ') + '" fill="none" stroke="' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
-      });
-      s.values.forEach(function (v, i) {
-        if (!isNum(v)) return;
-        svg += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="4" fill="' + col + '" stroke="#0a0a0a" stroke-width="2"/>';
-      });
-    });
-    weeks.forEach(function (w, i) {          // hover: one target per week, bigger than the marks
-      var tip = 'Week of ' + agpWeek(w) + ': ' + series.map(function (s) {
-        return (series.length > 1 ? s.name + ' ' : '') + agpVal(s.values[i], fmt);
-      }).join(', ');
-      svg += '<rect class="hit" x="' + (x(i) - 11).toFixed(1) + '" y="' + T + '" width="22" height="' + (H - T - B) + '"><title>' + esc(tip) + '</title></rect>';
-    });
-    svg += '</svg>';
-    var leg = series.length > 1 ? '<div class="agp-leg">' + series.map(function (s, k) {
-      return '<span><i style="background:' + AGP_SERIES[k] + '"></i>' + esc(s.name) + '</span>';
-    }).join('') + '</div>' : '';
-    var table = '<details><summary>Table</summary><table><thead><tr><th>Week of</th>' +
-      series.map(function (s) { return '<th>' + esc(s.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      weeks.map(function (w, i) {
-        return '<tr><td>' + esc(agpWeek(w)) + '</td>' + series.map(function (s) { return '<td>' + agpVal(s.values[i], fmt) + '</td>'; }).join('') + '</tr>';
-      }).join('') + '</tbody></table></details>';
-    return '<div class="agp-chart">' + head + svg + leg + table + '</div>';
   }
-  function agpTrends(d) {
-    var weeks = d.weeks || [], out = '';
-    (d.agents || []).forEach(function (a) {
-      var t = (d.trends || {})[a.key] || [];
-      var col = function (k) { return t.map(function (w) { return w[k]; }); };
-      var charts;
-      if (a.key === 'strategist') {
-        charts = agpChart('Call hit rate', weeks, [{name: 'Hit rate', values: col('hit_rate')}], 'pct') +
-          agpChart('Calls won vs lost', weeks, [{name: 'Won', values: col('won')}, {name: 'Lost', values: col('lost')}], 'int');
-      } else {
-        charts = agpChart('First-try keeper rate', weeks, [{name: 'Keeper rate', values: col('keeper_rate')}], 'pct') +
-          agpChart('Redos per video', weeks, [{name: 'Redos', values: col('redos')}], 'num') +
-          agpChart('$ per video', weeks, [{name: '$ per video', values: col('usd')}], 'usd') +
-          agpChart("Marwan's notes per video", weeks, [{name: 'Notes', values: col('notes')}], 'num') +
-          agpChart('Rules learned', weeks, [{name: 'Auto', values: col('rules_auto')}, {name: "Marwan's", values: col('rules_marwan')}], 'int');
-      }
-      out += '<h4>' + esc(a.name) + '</h4><div class="agp-charts">' + charts + '</div>';
-    });
-    return out;
+  function cdbFind(ad) {
+    return ((CDB.data && CDB.data.rows) || []).filter(function (r) { return r.ad_id === ad; })[0];
   }
-  function agpHubLinks(r) {
-    var l = (r.creative_hub || []).map(function (t) {
-      return '<a class="lnk" href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(t.name) + '</a>';
-    });
-    return l.length ? l.join('<br>') : '<span class="sm">Not in a test</span>';
+  function cdbSave(ad) {
+    var box = document.getElementById('cdbForm'), body = {};
+    if (!box) return;
+    box.querySelectorAll('[data-f]').forEach(function (el) { body[el.getAttribute('data-f')] = el.value; });
+    api('/hub/api/creative-db/' + encodeURIComponent(ad), body).then(function (r) {
+      var row = cdbFind(ad);
+      if (row && r.row) Object.keys(body).forEach(function (k) { row[k] = r.row[k]; });
+      CDB.data.needs = CDB.data.rows.filter(function (x) { return x.status === 'to break down'; }).length;
+      CDB.saved = ad;
+      document.getElementById('cdbMsg').innerHTML = '';
+      renderCdb();
+    }).catch(function (e) { cdbError(e, 'Couldn\'t save:'); });
   }
-  function agpResultCells(r) {
-    return '<td class="num" data-label="Spend">' + money(r.spend) + '</td>' +
-      '<td class="num" data-label="Link CTR">' + (isNum(r.ctr) ? (+r.ctr).toFixed(2) + '%' : '-') + '</td>' +
-      '<td class="num" data-label="CPC">' + money(r.cpc) + '</td>' +
-      '<td class="num" data-label="Add to cart">' + num(r.add_to_carts) + '</td>' +
-      '<td class="num" data-label="Checkouts">' + num(r.checkouts) + '</td>' +
-      '<td class="num" data-label="Purchases">' + num(r.purchases) + '</td>' +
-      '<td class="num" data-label="ROAS">' + roas(r.roas) + '</td>';
+  function cdbAdd(ad) {
+    var type = document.querySelector('[data-it="type"]'), name = document.querySelector('[data-it="name"]');
+    if (!type || !type.value) { cdbError(new Error('Pick the iteration type first.'), ''); return; }
+    api('/hub/api/creative-db/' + encodeURIComponent(ad) + '/iterations', {type: type.value, name: name ? name.value : ''}).then(function (r) {
+      var row = cdbFind(ad);
+      if (row && r.iteration) row.iterations.push(Object.assign({child: null, child_name: ''}, r.iteration));
+      CDB.saved = '';
+      document.getElementById('cdbMsg').innerHTML = '';
+      renderCdb();
+    }).catch(function (e) { cdbError(e, 'Couldn\'t add the iteration:'); });
   }
-  var AGP_RESULT_HEAD = '<th class="num">Spend</th><th class="num">Link CTR</th><th class="num">CPC</th><th class="num">Add to cart</th>' +
-    '<th class="num">Checkouts</th><th class="num">Purchases</th><th class="num">ROAS</th><th>Creative Hub</th>';
-  function agpVideos(list) {
-    if (!list.length) return '<p class="agp-note">No shipped videos reported yet.</p>';
-    return '<div class="lst"><table class="tbl"><thead><tr><th>Video</th>' + AGP_RESULT_HEAD + '</tr></thead><tbody>' +
-      list.map(function (v) {
-        var r = v.results || {}, n = (r.ads || []).length;
-        var sub = esc(v.agent_name) + ' &middot; ' + esc(v.day) + (v.angle ? ' &middot; ' + esc(v.angle) : '') + ' &middot; ' +
-          (n ? plural(n, 'ad', 'ads') : 'no ad by these names in 30 days');
-        return '<tr><td data-label="Video"><div class="v">' + esc(v.title || v.video_id) + '</div><div class="sm">' + sub + '</div></td>' +
-          agpResultCells(r) + '<td data-label="Creative Hub">' + agpHubLinks(r) + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
+  function cdbLink(id, value) {
+    value = String(value || '').trim();
+    if (!value) return;
+    api('/hub/api/creative-db/iterations/' + encodeURIComponent(id), {child_ad_id: value}).then(function () {
+      document.getElementById('cdbMsg').innerHTML = '';
+      return loadCdb();
+    }).catch(function (e) { cdbError(e, 'Couldn\'t link the ad:'); });
   }
-  function agpCalls(list) {
-    if (!list.length) return '<p class="agp-note">No strategist calls reported yet.</p>';
-    return '<div class="lst"><table class="tbl"><thead><tr><th>Call</th><th>Result</th>' + AGP_RESULT_HEAD + '</tr></thead><tbody>' +
-      list.map(function (c) {
-        var r = c.results || {}, n = (r.ads || []).length;
-        var icon = c.result === 'won' ? '&#10003;' : c.result === 'lost' ? '&#10005;' : '&#8230;';
-        return '<tr><td data-label="Call"><div class="v">' + esc(c.id) + '</div><div class="sm">' +
-          (c.made ? 'made ' + esc(c.made) : 'made before reports began') + ' &middot; ' + (n ? plural(n, 'ad', 'ads') : 'no ads named with it yet') + '</div></td>' +
-          '<td data-label="Result"><span class="agp-badge ' + esc(c.result) + '">' + icon + ' ' + esc(c.result) + '</span>' +
-          (c.why ? '<div class="sm">' + esc(c.why) + '</div>' : '') + '</td>' +
-          agpResultCells(r) + '<td data-label="Creative Hub">' + agpHubLinks(r) + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
-  }
-  function agpRender(d) {
-    var msg = document.getElementById('agpMsg'), body = document.getElementById('agpBody');
-    var notes = [];
-    if (!d.configured) notes.push('Reports can\'t come in yet: AGENT_REPORT_TOKEN isn\'t set on the server.');
-    if (d.error) notes.push(d.error);
-    msg.innerHTML = notes.length ? '<div class="errbox"><span>' + esc(notes.join(' ')) + '</span></div>' : '';
-    body.innerHTML = '<div class="agp-cards">' + (d.agents || []).map(agpCard).join('') + '</div>' +
-      '<h3>Is it improving?</h3><div class="sub">Last 30 days vs the 30 before. Green is better, red is worse.</div>' + agpImproving(d.improving || []) +
-      '<h3>Weekly trends</h3><div class="sub">Averages per video shipped that week; calls by the week they were graded.</div>' + agpTrends(d) +
-      '<h3>Videos and their ad results</h3><div class="sub">Each video\'s ads by the ad ids or exact ad names it reported. Results since ' +
-      esc(d.results_since || '') + ' (the hub keeps 30 days). Purchases are store sales.</div>' + agpVideos(d.videos || []) +
-      '<h3>Strategist calls and their results</h3><div class="sub">Each call\'s latest grade, and the ads whose names carry its SC-ID.</div>' + agpCalls(d.calls || []);
-  }
-  function loadAgents(force) {
-    if (AGP.busy || (!force && Date.now() - AGP.at < 60000)) return;
-    AGP.busy = true;
-    api('/hub/api/agents').then(function (d) {
-      AGP.at = Date.now();
-      if (d.error && !d.agents) throw new Error(d.error);
-      agpRender(d);
-    }, function (e) { throw e; }).catch(function (e) {
-      if (e && e.leaving) return;
-      document.getElementById('agpMsg').innerHTML = '<div class="errbox"><span>Couldn\'t load the Agents page: ' + esc(e && e.message || 'error') + '</span></div>';
-    }).then(function () { AGP.busy = false; });
-  }
+  document.getElementById('cdbFilter').addEventListener('click', function (ev) {
+    var b = ev.target instanceof Element ? ev.target.closest('button[data-cdb]') : null;
+    if (!b) return;
+    CDB.filter = b.getAttribute('data-cdb');
+    renderCdb();
+  });
+  document.getElementById('cdbScan').addEventListener('click', function () {
+    var b = document.getElementById('cdbScan');
+    b.disabled = true;
+    api('/hub/api/creative-db/scan', {}).then(function (r) {
+      document.getElementById('cdbMsg').innerHTML = r && r.ok === false
+        ? '<div class="errbox"><span>' + esc(sentence(r.error || 'The check failed')) + '</span></div>' : '';
+      return loadCdb();
+    }).catch(function (e) { cdbError(e, 'Couldn\'t check:'); }).then(function () { b.disabled = false; });
+  });
+  document.getElementById('cdbBody').addEventListener('click', function (ev) {
+    var t = ev.target instanceof Element ? ev.target : null;
+    if (!t || t.closest('a')) return;
+    var act = t.closest('button[data-act]');
+    var det = t.closest('tr.cdb-detail'), row = t.closest('tr.cdb-row');
+    if (act && CDB.open) {
+      if (act.getAttribute('data-act') === 'save') cdbSave(CDB.open);
+      if (act.getAttribute('data-act') === 'add') cdbAdd(CDB.open);
+      return;
+    }
+    if (det) return;
+    if (row) {
+      var ad = row.getAttribute('data-ad');
+      CDB.open = CDB.open === ad ? '' : ad;
+      CDB.saved = '';
+      renderCdb();
+    }
+  });
+  document.getElementById('cdbBody').addEventListener('change', function (ev) {
+    var t = ev.target instanceof Element ? ev.target : null;
+    if (t && t.hasAttribute('data-link')) cdbLink(t.getAttribute('data-link'), t.value);
+  });
   function openAgent() {
     agPaint(AG.busy);
     if (!AG.checked) {

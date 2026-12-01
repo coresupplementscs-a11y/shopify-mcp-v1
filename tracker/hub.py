@@ -15,6 +15,12 @@ top section shows the P&L's own numbers, read through /hub/api/pnl.
   GET  /hub/api/creatives        spend vs store-confirmed sales and assists per ad
   GET  /hub/api/assists          per ad that assisted sales: its spend and the ads that closed them
   GET  /hub/api/funnel           each browser's furthest step: Meta ads, not from Meta and all; listicle
+  GET  /hub/api/creative-db      the Creative DB: ads that earned a breakdown, with numbers and iterations
+  POST /hub/api/creative-db/{ad_id}              save a breakdown (hook, angle, opening, avatar, format, notes, status)
+  POST /hub/api/creative-db/{ad_id}/iterations   add an iteration to an ad
+  POST /hub/api/creative-db/iterations/{id}      update one (the ad it became, notes)
+  POST /hub/api/creative-db/scan                 check the ad account for new ads that need a breakdown now
+  GET  /hub/api/creative-db/new?since=<unix>     ads flagged after that moment (the local alarm's feed)
   GET  /hub/api/watchdog         the last 24 h of health checks
   POST /hub/api/watchdog/run     run the checks now
   POST /hub/api/resend/{id}      re-send one order to Meta (never one placed before go-live)
@@ -244,7 +250,8 @@ def _api(handler, post: bool = False):
         if post and request.headers.get("x-hub-request") != "1":
             return _json({"error": "forbidden"}, 403)
         try:
-            return _json(await handler(request))
+            out = await handler(request)
+            return out if isinstance(out, Response) else _json(out)
         except Exception:
             log.exception("hub %s failed", request.url.path)
             return _json({"error": "This part of the hub couldn't be loaded. The details are in the server log."})
@@ -3149,6 +3156,102 @@ async def api_ad_creatives(request: Request) -> dict:
     return {"ads": ads, "error": err}
 
 
+# --- the Creative DB (creative_db.py) -----------------------------------------------------
+
+CREATIVE_DB_BODY = 32_000
+
+
+async def _creative_body(request: Request) -> Any:
+    raw = await _read_capped(request, CREATIVE_DB_BODY)
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw or b"{}")
+    except ValueError:
+        return None
+
+
+def _creative_fail(message: str, status: int = 400) -> Response:
+    return _json({"ok": False, "error": message}, status)
+
+
+async def api_creative_db(request: Request) -> dict:
+    """GET /hub/api/creative-db: every ad that earned a breakdown, with its numbers (computed on read,
+    kept about 10 minutes), breakdown, reasons, status and iterations. ?count=1: only how many need one."""
+    import creative_db
+    if request.query_params.get("count") == "1":
+        return {"needs": creative_db.needs_count()}
+    return await creative_db.table()
+
+
+async def api_creative_db_new(request: Request) -> dict:
+    """GET /hub/api/creative-db/new?since=<unix seconds>: ads flagged after that moment (never the backfill)."""
+    import creative_db
+    try:
+        since = float(request.query_params.get("since") or 0)
+    except ValueError:
+        since = 0.0
+    return creative_db.flagged_since(since)
+
+
+async def api_creative_db_scan(request: Request) -> dict:
+    """POST /hub/api/creative-db/scan: run the scan now."""
+    import creative_db
+    return await creative_db.scan()
+
+
+async def api_creative_db_save(request: Request) -> Response:
+    """POST /hub/api/creative-db/{ad_id}: change breakdown fields, notes or status. Empty is allowed."""
+    import creative_db
+    ad_id = str(request.path_params["ad_id"])
+    body = await _creative_body(request)
+    if body is None:
+        return _creative_fail("Send a JSON object (up to 32 KB).")
+    fields, err = creative_db.clean_fields(body)
+    if err:
+        return _creative_fail(err)
+    if not db.creative_row(ad_id):
+        return _creative_fail("That ad isn't in the Creative DB.", 404)
+    db.creative_update(ad_id, fields)
+    return _json({"ok": True, "row": db.creative_row(ad_id)})
+
+
+async def api_creative_db_iteration_add(request: Request) -> Response:
+    """POST /hub/api/creative-db/{ad_id}/iterations: {type, name, notes?, child_ad_id?}."""
+    import creative_db
+    ad_id = str(request.path_params["ad_id"])
+    body = await _creative_body(request)
+    if body is None:
+        return _creative_fail("Send a JSON object (up to 32 KB).")
+    fields, err = creative_db.clean_iteration(body)
+    if err:
+        return _creative_fail(err)
+    if not db.creative_row(ad_id):
+        return _creative_fail("That ad isn't in the Creative DB.", 404)
+    new_id = db.creative_iteration_add(ad_id, fields["type"], fields.get("name", ""), fields.get("notes", ""),
+                                       fields.get("child_ad_id"))
+    return _json({"ok": True, "iteration": db.creative_iteration(new_id)})
+
+
+async def api_creative_db_iteration_save(request: Request) -> Response:
+    """POST /hub/api/creative-db/iterations/{id}: change an iteration (type, name, notes, child_ad_id)."""
+    import creative_db
+    try:
+        it_id = int(request.path_params["iteration_id"])
+    except ValueError:
+        return _creative_fail("That isn't an iteration id.")
+    body = await _creative_body(request)
+    if body is None:
+        return _creative_fail("Send a JSON object (up to 32 KB).")
+    fields, err = creative_db.clean_iteration(body, partial=True)
+    if err:
+        return _creative_fail(err)
+    if not db.creative_iteration(it_id):
+        return _creative_fail("That iteration doesn't exist.", 404)
+    db.creative_iteration_update(it_id, fields)
+    return _json({"ok": True, "iteration": db.creative_iteration(it_id)})
+
+
 # --- the agent (agent.py imports this module, so it is imported here, when asked) ----
 
 async def api_agent(request: Request) -> dict:
@@ -3446,6 +3549,14 @@ routes = [
     Route("/hub/api/account", _api(api_account), methods=["GET"]),
     Route("/hub/api/funnel", _api(api_funnel), methods=["GET"]),
     Route("/hub/api/agents", _api(_agents_api), methods=["GET"]),
+    Route("/hub/api/creative-db", _api(api_creative_db), methods=["GET"]),
+    Route("/hub/api/creative-db/new", _api(api_creative_db_new), methods=["GET"]),
+    Route("/hub/api/creative-db/scan", _api(api_creative_db_scan, post=True), methods=["POST"]),
+    Route("/hub/api/creative-db/iterations/{iteration_id}", _api(api_creative_db_iteration_save, post=True),
+          methods=["POST"]),
+    Route("/hub/api/creative-db/{ad_id}/iterations", _api(api_creative_db_iteration_add, post=True),
+          methods=["POST"]),
+    Route("/hub/api/creative-db/{ad_id}", _api(api_creative_db_save, post=True), methods=["POST"]),
     Route("/hub/api/ad-creatives", _api(api_ad_creatives), methods=["GET"]),
     Route("/hub/api/watchdog", _api(api_watchdog), methods=["GET"]),
     Route("/hub/api/agent", _api(api_agent, post=True), methods=["POST"]),

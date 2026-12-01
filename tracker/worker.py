@@ -181,6 +181,19 @@ def build_report() -> dict[str, Any]:
     }
 
 
+async def _creative_db_scan() -> None:
+    """The Creative DB: flag ads that crossed a rule (spend, sales, CTR) and ping once for each new one."""
+    import creative_db                          # late import: it reads the hub's numbers
+    result = await creative_db.scan()
+    if result.get("new") or result.get("error"):
+        log.info("Creative DB scan: %s", {k: v for k, v in result.items() if k != "ads"})
+
+
+async def _creative_db_loop() -> None:
+    await asyncio.sleep(45)                     # let a fresh deploy settle before the first Meta read
+    await _loop("creative db", config.CREATIVE_DB_SCAN_SECONDS, _creative_db_scan)
+
+
 async def _once(name: str, fn) -> None:
     """A startup job: runs once in the background, a failure is logged."""
     try:
@@ -204,4 +217,6 @@ def start() -> list[asyncio.Task]:
         loop.create_task(_loop("watchdog", config.WATCHDOG_INTERVAL_SECONDS, watchdog.tick)),
         # The Backend tab's reads: Shopify's orders after the sale and 17TRACK's parcels.
         loop.create_task(_loop("backend", config.BACKEND_SYNC_SECONDS, backend.sync)),
+        # The Creative DB: ads that crossed a rule are flagged for a breakdown, and pinged once.
+        loop.create_task(_creative_db_loop()),
     ]
