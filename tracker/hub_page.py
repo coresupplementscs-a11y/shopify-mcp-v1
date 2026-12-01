@@ -4116,7 +4116,13 @@ var PNL = (function () {
     var d = CDB.data, body = document.getElementById('cdbBody');
     if (!d) return;
     cdbSetBadge(d.needs);
-    document.getElementById('cdbSince').textContent = d.sales_since ? 'Store sales, ROAS and CPA count orders since ' + cdbDay(d.sales_since) + ', when the tracker\'s own record starts. Spend and CTR are lifetime.' : '';
+    var notes = [];
+    if (d.numbers_at) notes.push('Numbers as of ' + fmtClock(d.numbers_at, true) + '. Spend and CTR are lifetime.');
+    else notes.push('No numbers yet: they appear after the next check.');
+    if (d.sales_since) notes.push('Sales, ROAS and CPA count orders since ' + cdbDay(d.sales_since) + ', when the tracker\'s own record starts; older ads show dashes.');
+    if (d.slowed_until) notes.push('Meta is limiting reads: the next read is after ' + fmtClock(d.slowed_until, true) + '.');
+    else if (d.next_read_at && toMs(d.next_read_at) > Date.now()) notes.push('Next read from Meta: after ' + fmtClock(d.next_read_at, true) + '.');
+    document.getElementById('cdbSince').textContent = notes.join(' ');
     document.querySelectorAll('#cdbFilter button').forEach(function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-cdb') === CDB.filter ? 'true' : 'false');
     });

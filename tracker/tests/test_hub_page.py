@@ -1152,17 +1152,19 @@ def _cdb_data():
     lists = {"angle": ["shame", "the reveal"], "opening": ["podcast clip"], "avatar": ["low count"], "format": ["stitch/react"],
              "status": ["to break down", "broken down", "iterating", "retired"],
              "iteration_type": ["new hook", "new body"]}
-    return {"rows": rows, "needs": 1, "lists": lists, "error": "", "sales_since": "2026-09-20"}
+    return {"rows": rows, "needs": 1, "lists": lists, "error": "", "sales_since": "2026-09-20",
+            "numbers_at": 1796100000, "slowed_until": None, "next_read_at": 0}
 
 
 @needs_node
 def test_creative_db_table_filters_and_the_row_that_opens_in_place(tmp_path):
     data = _cdb_data()
-    closed, opened, needs, empty = _render(tmp_path, [
+    closed, opened, needs, empty, slowed = _render(tmp_path, [
         ["cdb", {"data": data}],
         ["cdb", {"data": data, "open": "1", "saved": "1"}],
         ["cdb", {"data": data, "filter": "to break down"}],
-        ["cdb", {"data": {**data, "rows": [], "needs": 0}}],
+        ["cdb", {"data": {**data, "rows": [], "needs": 0, "numbers_at": 0, "sales_since": None}}],
+        ["cdb", {"data": {**data, "slowed_until": 1796103600}}],
     ], raw=True)
     h = closed["html"]
     # One plain table: the 11 columns Marwan listed, the numbers formatted, blanks as dashes.
@@ -1178,6 +1180,8 @@ def test_creative_db_table_filters_and_the_row_that_opens_in_place(tmp_path):
     assert closed["badge"] == "1" and closed["hidden"] is False
     # Spend reaches back further than the tracker's own sales: the page says where the sales start.
     assert "since Sep 20, 26" in closed["since"] and "Spend and CTR are lifetime" in closed["since"]
+    assert "Numbers as of" in closed["since"] and "older ads show dashes" in closed["since"]
+    assert "Meta is limiting reads" in slowed["since"] and "No numbers yet" in empty["since"]
     assert "cdb-detail" not in h                                  # rows are closed until clicked
     # Opened in place: the fields as dropdowns for the lists and text inputs for hook and notes, then Save.
     o = opened["html"]

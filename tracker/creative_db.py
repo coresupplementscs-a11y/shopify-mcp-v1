@@ -8,9 +8,10 @@ An ad earns a row when, over its whole life on the main ad account (QC1), it cro
   sales         3 or more store sales (the tracker's own per-ad sales, never an assist)
   ctr           link CTR over 9%, with at least 1,000 impressions (so a 1-click ad doesn't flag)
 
-Numbers are never stored. They are read from Meta (read-only) and the tracker's own sales when
-asked, and kept for about 10 minutes. Only the breakdown, the iterations and the reasons an ad
-was flagged live in the database.
+Numbers are not part of a breakdown. They are worked out by the scan (Meta, read-only, and the
+tracker's own sales) and the last good set is kept in the database, so a restart or a deploy never
+reads Meta again. Only the scan reads Meta, at most every 6 hours and never while Meta has the ad
+account slowed down; the tab and the API only show the last saved numbers, "as of" their time.
 
 scan() runs in the worker loop. A newly flagged ad gets one ping through worker.alert, never a
 second. A later rule an ad crosses is added to its reasons without a ping. The first scan flags
@@ -18,8 +19,8 @@ every ad that ever crossed a rule and pings for none of them (the backfill).
 
 Nothing here writes to Meta: no budget, status or ad edits.
 """
-import asyncio
 import datetime as dt
+import json
 import logging
 import re
 import time
@@ -49,12 +50,15 @@ SPEND_OVER = 100.0
 SALES_AT_LEAST = 3
 CTR_OVER = 9.0
 CTR_MIN_IMPRESSIONS = 1000
-NUMBERS_TTL = 600
+NUMBERS_TTL = meta_ads.LIFETIME_TTL                 # Meta's lifetime numbers are read at most every 6 hours
 BACKFILL_KEY = "creative_db:backfilled_at"
+SNAPSHOT_KEY = "creative_db:snapshot"
+CREATIVES_KEY = "creative_db:creatives_at"
+CREATIVES_EVERY = 86400                             # every row's picture is looked at again once a day
 CREATIVES_PER_CALL = 50
+STATUS_ORDER = {s: i for i, s in enumerate(STATUSES)}
 
-_cache: dict[str, Any] = {"at": 0.0, "data": None}
-_inflight: Optional[asyncio.Task] = None
+_cache: dict[str, Any] = {"data": None}
 _scanning = False
 
 
@@ -124,7 +128,7 @@ def fired(m: dict) -> list[dict]:
     spend = m.get("spend") or 0.0
     if spend > SPEND_OVER:
         out.append({"key": "spend", "label": "$100+ spend", "detail": f"${spend:,.2f} spent"})
-    sales = m.get("sales")
+    sales = m.get("sales_seen")                 # what the tracker saw, even for an ad that began before its record
     if sales is not None and sales >= SALES_AT_LEAST:
         out.append({"key": "sales", "label": "3+ sales", "detail": f"{sales} sales"})
     ctr = m.get("ctr")
@@ -176,65 +180,76 @@ def _sales_since() -> Optional[str]:
     return dt.datetime.fromtimestamp(first, config.store_tz()).date().isoformat() if first else None
 
 
-async def _compute() -> dict:
+def snapshot() -> dict:
+    """The last good set of numbers: {"ads", "at", "read_at", "sales_since", "error"}. From memory or the
+    database; never asks Meta or Shopify. Empty ("at": 0) until the first scan has run."""
+    if _cache["data"] is None:
+        try:
+            saved = json.loads(db.kv_get(SNAPSHOT_KEY) or "null")
+        except ValueError:
+            saved = None
+        _cache["data"] = saved if isinstance(saved, dict) and isinstance(saved.get("ads"), dict) else {
+            "ads": {}, "at": 0.0, "read_at": 0.0, "sales_since": None, "error": ""}
+    return _cache["data"]
+
+
+async def refresh() -> dict:
+    """Read Meta (lifetime, kept 6 hours) and the tracker's own sales, save the result as the snapshot.
+    Only the scan calls this. A failed read leaves the last snapshot as it was and says why."""
     rows, err = await meta_ads.lifetime_ads(config.MAIN_AD_ACCOUNT_ID)
     if not rows:
-        stale = _cache["data"]
-        return {**(stale or {"ads": {}}), "error": err or "Meta returned no ads.", "stale": bool(stale),
-                "at": (stale or {}).get("at", 0.0)}
+        return {**snapshot(), "error": err or "Meta returned no ads.", "failed": True}
     sales, serr = await _sales(rows)
+    since = _sales_since()
     ads: dict[str, dict] = {}
     for r in rows:
         spend = round(float(r["spend"] or 0), 2)
         impr, v3, thru = int(r["impressions"] or 0), float(r["video_3s"] or 0), float(r["thruplays"] or 0)
         s = sales.get(r["ad_id"]) if not serr else None
-        n = s["sales"] if s else (0 if not serr else None)
-        revenue = round(s["revenue"], 2) if s else (0.0 if not serr else None)
+        seen = (s["sales"] if s else 0) if not serr else None
+        revenue = (round(s["revenue"], 2) if s else 0.0) if not serr else None
+        # An ad that began before the tracker's own record has sales we can't know: dashes, not zeros.
+        old = bool(since and r["created"] and r["created"] < since)
+        known = revenue is not None and not old
+        n = seen if known else None
         ads[r["ad_id"]] = {
             "ad_id": r["ad_id"], "ad_name": r["ad_name"], "adset_name": r["adset_name"],
             "campaign_name": r["campaign_name"], "spend": spend, "impressions": impr,
             "link_clicks": int(r["link_clicks"] or 0), "ctr": _pct(r["link_clicks"], impr),
-            "sales": n, "revenue": revenue,
-            "roas": round(revenue / spend, 2) if revenue is not None and spend else None,
+            "sales": n, "sales_seen": seen, "revenue": revenue if known else None,
+            "roas": round(revenue / spend, 2) if known and spend else None,
             "cpa": round(spend / n, 2) if n else None,
             # A static has no video views: both stay blank. Meta leaves ThruPlays out when there are none.
             "hook_rate": _pct(v3, impr) if v3 else None,
             "hold_rate": _pct(thru, v3) if v3 else None,
             "live_since": r["created"] or None,
         }
-    data = {"ads": ads, "error": " ".join(e for e in (err, serr) if e), "stale": False, "at": time.time(),
-            "sales_since": _sales_since()}
+    data = {"ads": ads, "error": " ".join(e for e in (err, serr) if e), "at": time.time(),
+            "read_at": meta_ads.saved_lifetime(config.MAIN_AD_ACCOUNT_ID)[1], "sales_since": since}
     if not data["error"]:
-        _cache.update(at=time.time(), data=data)
+        _cache["data"] = data
+        db.kv_set(SNAPSHOT_KEY, json.dumps(data))
     return data
-
-
-async def numbers(force: bool = False) -> dict:
-    """{"ads": {ad id: numbers}, "error", "at"}. Lifetime, from Meta (read-only) and the tracker's
-    own sales, kept NUMBERS_TTL seconds. Calls made together share one read."""
-    global _inflight
-    if not force and _cache["data"] is not None and time.time() - _cache["at"] < NUMBERS_TTL:
-        return _cache["data"]
-    loop = asyncio.get_running_loop()
-    if _inflight is None or _inflight.done() or _inflight.get_loop() is not loop:
-        _inflight = loop.create_task(_compute())
-    return await asyncio.shield(_inflight)
 
 
 def reset() -> None:
     """Forget the kept numbers (tests)."""
-    global _inflight, _scanning
-    _cache.update(at=0.0, data=None)
-    _inflight, _scanning = None, False
+    global _scanning
+    _cache["data"] = None
+    _scanning = False
 
 
 # --- pictures and links --------------------------------------------------------------------
 
-async def refresh_creatives(ad_ids: list[str]) -> int:
-    """The thumbnail and preview link of these ads, stored on their rows (Meta's picture links
-    expire, so the scan keeps them fresh). Read-only. Returns how many rows changed."""
+async def refresh_creatives(ad_ids: Optional[list] = None) -> int:
+    """The thumbnail and preview link of the flagged ads, stored on their rows (Meta's picture links
+    expire). Read-only. Only rows with no picture yet, unless a day has passed since every row was looked at
+    (or `ad_ids` names them). Returns how many rows changed."""
+    now = time.time()
+    rows = db.creative_rows()
+    all_due = now - float(db.kv_get(CREATIVES_KEY) or 0) >= CREATIVES_EVERY
+    ids = [str(a) for a in ad_ids] if ad_ids is not None else [r["ad_id"] for r in rows if all_due or not r["thumbnail"]]
     changed = 0
-    ids = [str(a) for a in ad_ids]
     for i in range(0, len(ids), CREATIVES_PER_CALL):
         try:
             found, _err = await meta_ads.ad_creatives(ids[i:i + CREATIVES_PER_CALL])
@@ -250,6 +265,8 @@ async def refresh_creatives(ad_ids: list[str]) -> int:
             patch = {k: v for k, v in (("thumbnail", thumb), ("link", link)) if v and v != row.get(k)}
             if patch and db.creative_update(ad_id, patch, touch=False):
                 changed += 1
+    if ad_ids is None and all_due and ids:
+        db.kv_set(CREATIVES_KEY, str(now))
     return changed
 
 
@@ -262,9 +279,13 @@ async def scan() -> dict:
     global _scanning
     if _scanning:
         return {"ok": True, "skipped": "A scan is already running.", "new": 0, "backfilled": 0, "pinged": 0}
+    slow = meta_ads.slowed_until(config.MAIN_AD_ACCOUNT_ID)
+    if slow:                                     # Meta has the account slowed down: no read of any kind until then
+        return {"ok": False, "skipped": "slowed", "slowed_until": slow, "new": 0, "backfilled": 0, "pinged": 0,
+                "error": f"Meta asked Core HQ to slow down; the Creative DB reads again after {meta_ads._clock(slow)}."}
     _scanning = True
     try:
-        data = await numbers(force=True)
+        data = await refresh()
         ads = data.get("ads") or {}
         if not ads:
             return {"ok": False, "error": data.get("error") or "No ads to check.", "new": 0, "backfilled": 0,
@@ -295,7 +316,7 @@ async def scan() -> dict:
                 db.creative_update(ad_id, patch, touch=False)
         if backfill and not data.get("error"):
             db.kv_set(BACKFILL_KEY, str(now))     # a partial read leaves the backfill open: no later ping storm
-        await refresh_creatives([r["ad_id"] for r in db.creative_rows()])
+        await refresh_creatives()
         pinged = 0
         if not backfill:
             for r in new_rows:
@@ -320,30 +341,38 @@ def _numbers_of(ad_id: str, ads: dict) -> Optional[dict]:
 
 
 async def table() -> dict:
-    """Every row with its numbers, breakdown, reasons, status and iterations (a child ad's numbers
-    beside each iteration once it is live)."""
-    data = await numbers()
+    """Every row with its last saved numbers, breakdown, reasons, status and iterations (a child ad's numbers
+    beside each iteration once it is live). Never reads Meta: the numbers are the scan's, "as of" their time.
+    Sorted by status ("to break down" first), then the most store sales, then spend."""
+    data = snapshot()
     ads = data.get("ads") or {}
-    rows = db.creative_rows()
-    if any(not r["thumbnail"] for r in rows):
-        await refresh_creatives([r["ad_id"] for r in rows if not r["thumbnail"]][:CREATIVES_PER_CALL])
-        rows = db.creative_rows()
     iterations: dict[str, list] = {}
     for it in db.creative_iterations():
         child = it.get("child_ad_id")
         iterations.setdefault(it["parent_ad_id"], []).append({
             **it, "child_name": (ads.get(child) or {}).get("ad_name") or "", "child": _numbers_of(child, ads)})
     out = []
-    for r in rows:
+    for r in db.creative_rows():
+        m = ads.get(r["ad_id"]) or {}
         out.append({
             "ad_id": r["ad_id"], "ad_name": r["ad_name"], "adset_name": r["adset_name"],
             "campaign_name": r["campaign_name"], "thumbnail": r["thumbnail"], "link": r["link"],
             "why": r["why"], "flagged_at": r["flagged_at"], "backfilled": r["backfilled"],
             **{k: r[k] for k in db.CREATIVE_FIELDS}, "updated_at": r["updated_at"],
-            "numbers": _numbers_of(r["ad_id"], ads), "iterations": iterations.get(r["ad_id"], [])})
-    out.sort(key=lambda r: -((r["numbers"] or {}).get("spend") or 0.0))
+            "numbers": _numbers_of(r["ad_id"], ads), "iterations": iterations.get(r["ad_id"], []),
+            "_sort": (STATUS_ORDER.get(r["status"], len(STATUSES)), -(m.get("sales_seen") or 0),
+                      -(m.get("spend") or 0.0))})
+    out.sort(key=lambda r: r["_sort"])
+    for r in out:
+        del r["_sort"]
+    at = data.get("read_at") or 0.0
+    slow = meta_ads.slowed_until(config.MAIN_AD_ACCOUNT_ID)
     return {"rows": out, "needs": sum(1 for r in out if r["status"] == NEEDS),
-            "error": data.get("error") or "", "numbers_at": data.get("at") or 0.0,
+            "error": data.get("error") or "", "numbers_at": data.get("at") or 0.0, "meta_read_at": at,
+            "slowed_until": slow or None,
+            # When Meta is asked next: not before its 6 hours are up and not while it has the account slowed
+            # down. The scan does it (every few hours), so the real read is the first scan after this moment.
+            "next_read_at": max(slow, (at + NUMBERS_TTL) if at else 0.0),
             "sales_since": data.get("sales_since"),
             "lists": {"angle": ANGLES, "avatar": AVATARS, "format": FORMATS, "opening": OPENINGS,
                       "status": STATUSES, "iteration_type": ITERATION_TYPES},

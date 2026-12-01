@@ -441,7 +441,7 @@ async def ad_insights(since: str, until: str, ttl: float = 300, accounts: Option
 LIFETIME_FIELDS = ("campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,clicks,"
                    "inline_link_clicks,actions,video_thruplay_watched_actions")
 LIFETIME_DAYS = 1095
-LIFETIME_TTL = 600
+LIFETIME_TTL = 6 * 3600            # heavy read (3 years, every ad) on a low-tier app: at most every 6 hours
 _lifetime_good: dict[str, tuple[float, list]] = {}      # account -> (read at, the last full read)
 
 
@@ -454,18 +454,35 @@ def _action_total(actions: Any, action_type: Optional[str] = None) -> float:
     return total
 
 
+def saved_lifetime(account_id: str) -> tuple[list[dict], float]:
+    """(rows, read at) of the last full lifetime read, from memory or the database (kept across
+    restarts and deploys, so a new deploy never reads again). Never asks Meta. ([], 0.0): none yet."""
+    acct = str(account_id).removeprefix("act_")
+    hit = _lifetime_good.get(acct)
+    if hit:
+        return hit[1], hit[0]
+    try:
+        saved = json.loads(db.kv_get(f"meta:lifetime:{acct}") or "null")
+        if isinstance(saved, dict) and isinstance(saved.get("rows"), list):
+            _lifetime_good[acct] = (float(saved.get("at") or 0), saved["rows"])
+            return saved["rows"], float(saved.get("at") or 0)
+    except Exception:
+        log.warning("meta_ads: saved lifetime read unreadable", exc_info=True)
+    return [], 0.0
+
+
 async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list[dict], str]:
     """(rows, error): one row per ad of the account, lifetime. Row keys: the ids and names,
     spend, impressions, clicks, link_clicks, video_3s (3-second views), thruplays, created (the
-    day the ad was created, YYYY-MM-DD or ""). When Meta can't answer, the last full read stands
-    in (with the error said) or the rows are empty."""
+    day the ad was created, YYYY-MM-DD or ""). Meta is asked only when the last full read (kept
+    in the database too) is older than `ttl`; when Meta can't answer, that last read stands in,
+    with the error said."""
     acct = str(account_id).removeprefix("act_")
     if not acct:
         return [], "No ad account is set up for the Creative DB."
-    key = f"lifetime:{acct}"
-    hit = _cached(key)
-    if hit is not None:
-        return hit, ""
+    saved, at = saved_lifetime(acct)
+    if saved and time.time() - at < ttl:
+        return saved, ""
     until = dt.date.today()
     since = until - dt.timedelta(days=LIFETIME_DAYS)
     try:
@@ -473,9 +490,8 @@ async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list
             "level": "ad", "fields": LIFETIME_FIELDS, "limit": 500,
             "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()})}, ads_token())
     except MetaReadError as e:
-        stale = _lifetime_good.get(acct)
-        if stale:
-            return stale[1], f"Meta couldn't be read just now ({e}); numbers are as of {_clock(stale[0])}."
+        if saved:
+            return saved, f"Meta couldn't be read just now ({e}); numbers are as of {_clock(at)}."
         return [], f"Meta couldn't be read just now ({e})."
     created: dict[str, str] = {}
     try:                                         # the day each ad was made: nice to have, never a reason to fail
@@ -499,8 +515,13 @@ async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list
             "thruplays": _action_total(r.get("video_thruplay_watched_actions")),
             "created": created.get(ad_id, ""),
         })
-    _lifetime_good[acct] = (time.time(), rows)
-    return _store(key, rows, ttl), ""
+    now = time.time()
+    _lifetime_good[acct] = (now, rows)
+    try:
+        db.kv_set(f"meta:lifetime:{acct}", json.dumps({"at": now, "rows": rows}))
+    except Exception:
+        log.warning("meta_ads: could not save the lifetime read", exc_info=True)
+    return rows, ""
 
 
 async def purchases_by_age_gender(since: str, until: str) -> Optional[list[dict]]:

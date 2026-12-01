@@ -18,8 +18,9 @@ from test_hub import API, POST, client, fresh, make_order, meta, shop  # noqa: F
 ACCOUNT = "1346451463714428"
 
 
-def ad(ad_id, name=None, spend=10.0, impressions=5000, link_clicks=50, video_3s=0, thruplays=0, created="2026-11-01",
+def ad(ad_id, name=None, spend=10.0, impressions=5000, link_clicks=50, video_3s=0, thruplays=0, created=None,
        **over):
+    created = created or hub._today().isoformat()                  # live since today: inside the tracker's own sales record
     return {"account_id": ACCOUNT, "campaign_id": "C1", "campaign_name": "Organs", "adset_id": "S1",
             "adset_name": "Broad", "ad_id": ad_id, "ad_name": name or f"Ad {ad_id}", "spend": spend,
             "impressions": impressions, "clicks": link_clicks, "link_clicks": link_clicks, "video_3s": video_3s,
@@ -30,10 +31,11 @@ def ad(ad_id, name=None, spend=10.0, impressions=5000, link_clicks=50, video_3s=
 def cdb(monkeypatch):
     """The Creative DB with a fake Meta read and a recorder for pings."""
     creative_db.reset()
-    state = {"rows": [], "error": "", "pings": [], "creatives": {}, "reads": 0}
+    state = {"rows": [], "error": "", "pings": [], "creatives": {}, "reads": 0, "read_at": time.time() - 3600}
 
     async def lifetime(account_id, ttl=0):
         state["reads"] += 1
+        await asyncio.sleep(0)
         assert str(account_id) == ACCOUNT, "the Creative DB reads the main account only"
         return list(state["rows"]), state["error"]
 
@@ -44,6 +46,7 @@ def cdb(monkeypatch):
         state["pings"].append((message, key))
     monkeypatch.setattr(config, "MAIN_AD_ACCOUNT_ID", ACCOUNT)
     monkeypatch.setattr(meta_ads, "lifetime_ads", lifetime)
+    monkeypatch.setattr(meta_ads, "saved_lifetime", lambda account_id: ([], state["read_at"]))
     monkeypatch.setattr(meta_ads, "ad_creatives", creatives)
     monkeypatch.setattr(worker, "alert", alert)
     yield state
@@ -71,12 +74,12 @@ def run(coro):
 def test_the_rules_spend_over_100_three_sales_and_ctr_over_9_with_an_impression_floor():
     f = lambda **m: [x["key"] for x in creative_db.fired(m)]        # noqa: E731
     assert f(spend=100.0) == [] and f(spend=100.01) == ["spend"]         # over $100, whatever the ROAS
-    assert f(sales=2) == [] and f(sales=3) == ["sales"]                    # 3 or more
-    assert f(sales=None) == []                                             # sales unknown: no sales rule
+    assert f(sales_seen=2) == [] and f(sales_seen=3) == ["sales"]          # 3 or more
+    assert f(sales_seen=None) == []                                        # sales unknown: no sales rule
     assert f(ctr=9.0, impressions=5000) == [] and f(ctr=9.01, impressions=5000) == ["ctr"]
     assert f(ctr=100.0, impressions=1) == [] and f(ctr=12.0, impressions=999) == []    # a 1-click ad never flags
     assert f(ctr=12.0, impressions=1000) == ["ctr"]
-    assert f(spend=250, sales=5, ctr=10, impressions=4000) == ["spend", "sales", "ctr"]
+    assert f(spend=250, sales_seen=5, ctr=10, impressions=4000) == ["spend", "sales", "ctr"]
 
 
 # --- the numbers -------------------------------------------------------------------------------
@@ -87,13 +90,13 @@ def test_numbers_are_computed_on_read_from_meta_and_the_trackers_own_sales(clien
                    ad("AD2", "Static", spend=50.0, impressions=2000, link_clicks=20)]
     sell(1, "AD1", "100.00")
     sell(2, "AD1", "50.00")
-    n = run(creative_db.numbers(force=True))["ads"]
+    n = run(creative_db.refresh())["ads"]
     a = n["AD1"]
     assert (a["spend"], a["sales"], a["revenue"]) == (200.0, 2, 150.0)
     assert a["roas"] == 0.75 and a["cpa"] == 100.0
     assert a["ctr"] == 2.5                                     # link clicks / impressions
     assert a["hook_rate"] == 30.0 and a["hold_rate"] == 20.0     # 3-second views / impressions; ThruPlays / 3-second views
-    assert a["live_since"] == "2026-11-01"
+    assert a["live_since"] == hub._today().isoformat()
     s = n["AD2"]
     assert s["sales"] == 0 and s["roas"] == 0.0 and s["cpa"] is None
     assert s["hook_rate"] is None and s["hold_rate"] is None       # a static: both blank
@@ -102,7 +105,7 @@ def test_numbers_are_computed_on_read_from_meta_and_the_trackers_own_sales(clien
 def test_an_assist_is_never_a_sale(client, cdb):
     cdb["rows"] = [ad("AD1", spend=20), ad("AD2", spend=20)]
     sell(1, "AD2", assists=[{"ad_id": "AD1", "ad_name": "Ad AD1", "adset_name": "Broad", "campaign_name": "Organs"}])
-    n = run(creative_db.numbers(force=True))["ads"]
+    n = run(creative_db.refresh())["ads"]
     assert n["AD2"]["sales"] == 1 and n["AD1"]["sales"] == 0 and n["AD1"]["revenue"] == 0.0
 
 
@@ -111,17 +114,29 @@ def test_a_rebill_and_a_test_order_are_no_sales(client, cdb):
     sell(1, "AD1")
     sell(2, "AD1", test=True)
     sell(3, "AD1", source_name="subscription_contract_checkout_one")
-    assert run(creative_db.numbers(force=True))["ads"]["AD1"]["sales"] == 1
+    assert run(creative_db.refresh())["ads"]["AD1"]["sales"] == 1
 
 
-def test_numbers_are_kept_about_ten_minutes_and_a_meta_failure_says_so(client, cdb):
+def test_numbers_are_the_last_saved_ones_and_survive_a_restart(client, cdb):
     cdb["rows"] = [ad("AD1", spend=20)]
-    run(creative_db.numbers())
-    run(creative_db.numbers())
-    assert cdb["reads"] == 1                                      # the second call came from the kept read
+    assert creative_db.snapshot()["ads"] == {} and creative_db.snapshot()["at"] == 0       # nothing read yet
+    run(creative_db.refresh())
+    creative_db.reset()                                          # a restart: memory gone, the database stays
+    assert "AD1" in creative_db.snapshot()["ads"] and creative_db.snapshot()["at"] > 0
     cdb["error"], cdb["rows"] = "Meta is slow", []
-    out = run(creative_db.numbers(force=True))
-    assert out["error"] and out["stale"] is True and "AD1" in out["ads"]      # the last full read stands in, said as such
+    out = run(creative_db.refresh())
+    assert out["failed"] and "Meta" in out["error"] and "AD1" in out["ads"]      # the last good read stands, said as such
+
+
+def test_an_ad_older_than_the_trackers_sales_record_shows_dashes_not_zeros(client, cdb):
+    sell(1, "AD1", "100.00")                                       # the record starts today
+    cdb["rows"] = [ad("AD1", spend=200, created="2026-03-11"), ad("AD2", spend=50)]
+    n = run(creative_db.refresh())
+    old, new = n["ads"]["AD1"], n["ads"]["AD2"]
+    assert (old["sales"], old["revenue"], old["roas"], old["cpa"]) == (None, None, None, None)
+    assert old["sales_seen"] == 1 and old["spend"] == 200.0 and old["ctr"] is not None       # spend and CTR are lifetime
+    assert (new["sales"], new["roas"], new["cpa"]) == (0, 0.0, None)
+    assert n["sales_since"] == hub._today().isoformat()
 
 
 # --- the scan ----------------------------------------------------------------------------------
@@ -208,6 +223,43 @@ def test_a_partial_first_read_keeps_the_backfill_open_so_nothing_pings(client, c
     cdb["rows"].append(ad("AD2", spend=500))
     r = run(creative_db.scan())
     assert cdb["pings"] == [] and db.creative_row("AD2")["backfilled"] is True     # sales unknown: still the backfill
+
+
+def test_an_old_ad_still_flags_on_the_sales_the_tracker_saw(client, cdb):
+    cdb["rows"] = [ad("AD1", spend=20, created="2026-03-11")]
+    sell(1, "AD1"), sell(2, "AD1"), sell(3, "AD1")
+    run(creative_db.scan())
+    assert [w["key"] for w in db.creative_row("AD1")["why"]] == ["sales"]
+
+
+def test_a_scan_does_nothing_while_meta_has_the_account_slowed_down(client, cdb):
+    meta_ads._slow[ACCOUNT] = time.time() + 600
+    cdb["rows"] = [ad("AD1", spend=150)]
+    r = run(creative_db.scan())
+    assert r["ok"] is False and r["skipped"] == "slowed" and r["slowed_until"] > time.time() and "slow" in r["error"]
+    assert cdb["reads"] == 0 and db.creative_rows() == [] and db.kv_get(creative_db.BACKFILL_KEY) is None
+    meta_ads._slow.clear()
+    assert run(creative_db.scan())["ok"] and cdb["reads"] == 1
+
+
+def test_pictures_are_looked_up_for_rows_without_one_and_otherwise_once_a_day(client, cdb, monkeypatch):
+    cdb["rows"] = [ad("AD1", spend=150), ad("AD2", spend=160)]
+    asked = []
+
+    async def creatives(ids):
+        asked.append(list(ids))
+        return {i: {"thumbnail_url": f"https://cdn.example/{i}.jpg", "preview_url": f"https://fb.example/{i}"}
+                for i in ids if i != "AD2"}, ""
+    monkeypatch.setattr(meta_ads, "ad_creatives", creatives)
+    run(creative_db.scan())
+    assert asked == [["AD1", "AD2"]] and db.creative_row("AD1")["thumbnail"].endswith("AD1.jpg")
+    run(creative_db.scan())
+    assert asked[1] == ["AD2"]                                     # only the row still without a picture
+    run(creative_db.scan())
+    assert asked[2] == ["AD2"]
+    db.kv_set(creative_db.CREATIVES_KEY, str(time.time() - 90000))   # a day later every row is looked at again
+    run(creative_db.scan())
+    assert asked[3] == ["AD1", "AD2"]
 
 
 def test_the_scan_saves_each_ads_picture_and_link(client, cdb):
@@ -339,7 +391,8 @@ def test_creative_db_reads_the_main_account_and_never_writes_to_meta():
     assert "MAIN_AD_ACCOUNT_ID" in src
     # Read-only: the module reaches Meta through two read functions and nothing else.
     import re
-    assert set(re.findall(r"meta_ads\.(\w+)", src)) == {"lifetime_ads", "ad_creatives"}
+    assert set(re.findall(r"meta_ads\.(\w+)", src)) == {
+        "lifetime_ads", "ad_creatives", "saved_lifetime", "slowed_until", "LIFETIME_TTL", "_clock"}
     assert "httpx" not in src
 
 
@@ -364,6 +417,7 @@ def test_lifetime_ads_reads_video_views_thruplays_and_the_creation_day(meta, mon
     monkeypatch.setattr(meta_ads, "_client", httpx.AsyncClient(transport=httpx.MockTransport(graph)))
     monkeypatch.setattr(config, "META_ADS_TOKEN", "ads-secret")
     meta_ads._cache.clear()
+    meta_ads._lifetime_good.clear()
     rows, err = run(meta_ads.lifetime_ads("act_" + ACCOUNT))
     assert err == ""
     one, two = rows
@@ -372,3 +426,68 @@ def test_lifetime_ads_reads_video_views_thruplays_and_the_creation_day(meta, mon
     assert all(m == "GET" for m, _p, _q in asked)                  # read-only
     assert "video_thruplay_watched_actions" in asked[0][2]["fields"] and "inline_link_clicks" in asked[0][2]["fields"]
     assert all(f"act_{ACCOUNT}" in p for _m, p, _q in asked)
+
+
+def test_the_tab_and_the_api_never_start_a_meta_read(client, cdb):
+    cdb["rows"] = [ad("AD1", spend=150)]
+    client.post("/hub/api/creative-db/scan", headers=POST)
+    reads = cdb["reads"]
+    creative_db.reset()                                             # even after a restart: the saved numbers, no read
+    meta_ads._slow[ACCOUNT] = time.time() + 900
+    body = client.get("/hub/api/creative-db", headers=API).json()
+    assert cdb["reads"] == reads
+    assert body["rows"][0]["numbers"]["spend"] == 150.0 and body["numbers_at"] > 0
+    assert body["slowed_until"] > time.time()
+    assert body["next_read_at"] == pytest.approx(cdb["read_at"] + 6 * 3600)         # six hours after the last read
+    meta_ads._slow[ACCOUNT] = time.time() + 8 * 3600                                # slowed for longer: after that
+    body = client.get("/hub/api/creative-db", headers=API).json()
+    assert body["next_read_at"] == body["slowed_until"] and cdb["reads"] == reads
+    meta_ads._slow.clear()
+    body = client.get("/hub/api/creative-db", headers=API).json()
+    assert body["slowed_until"] is None and cdb["reads"] == reads
+
+
+def test_the_table_is_sorted_by_status_then_store_sales_then_spend(client, cdb):
+    cdb["rows"] = [ad("A", "a", spend=900), ad("B", "b", spend=800), ad("C", "c", spend=700), ad("D", "d", spend=600),
+                   ad("E", "e", spend=500)]
+    sell(1, "C"), sell(2, "C"), sell(3, "D")
+    run(creative_db.scan())
+    db.creative_update("A", {"status": "retired"})
+    db.creative_update("B", {"status": "broken down"})
+    rows = run(creative_db.table())["rows"]
+    # to break down first (most sales, then spend): C(2), D(1), E(0); then broken down B; then retired A
+    assert [r["ad_id"] for r in rows] == ["C", "D", "E", "B", "A"]
+
+
+def test_lifetime_ads_is_read_every_six_hours_at_most_and_kept_across_restarts(meta, monkeypatch):
+    import httpx
+    calls = []
+
+    def graph(request: httpx.Request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/insights"):
+            return httpx.Response(200, json={"data": [{"ad_id": "AD1", "ad_name": "A", "spend": "5", "impressions": "10"}]})
+        return httpx.Response(200, json={"data": []})
+    monkeypatch.setattr(meta_ads, "_client", httpx.AsyncClient(transport=httpx.MockTransport(graph)))
+    monkeypatch.setattr(config, "META_ADS_TOKEN", "ads-secret")
+    meta_ads._cache.clear()
+    meta_ads._lifetime_good.clear()
+    run(meta_ads.lifetime_ads(ACCOUNT))
+    assert len(calls) == 2                                          # one insights read, one list of creation days
+    run(meta_ads.lifetime_ads(ACCOUNT))
+    meta_ads._lifetime_good.clear()                                  # a restart or a deploy: memory gone
+    rows, err = run(meta_ads.lifetime_ads(ACCOUNT))
+    assert len(calls) == 2 and err == "" and rows[0]["ad_id"] == "AD1"        # read back from the database, no Meta call
+    saved = json.loads(db.kv_get(f"meta:lifetime:{ACCOUNT}"))
+    saved["at"] = time.time() - 7 * 3600
+    db.kv_set(f"meta:lifetime:{ACCOUNT}", json.dumps(saved))
+    meta_ads._lifetime_good.clear()
+    run(meta_ads.lifetime_ads(ACCOUNT))
+    assert len(calls) == 4                                          # older than 6 hours: read again
+    # Meta failing: the last full read stands in, with the error said.
+    saved["at"] = time.time() - 7 * 3600
+    db.kv_set(f"meta:lifetime:{ACCOUNT}", json.dumps(saved))
+    meta_ads._lifetime_good.clear()
+    meta_ads._slow[ACCOUNT] = time.time() + 600
+    rows, err = run(meta_ads.lifetime_ads(ACCOUNT))
+    assert rows and rows[0]["ad_id"] == "AD1" and "slow" in err and len(calls) == 4

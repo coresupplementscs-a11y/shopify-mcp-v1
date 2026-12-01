@@ -219,7 +219,7 @@ EVORIA_IS_CORE = _env("EVORIA_IS_CORE", "true").lower() not in ("false", "0", "n
 TRACK17_BACKFILL_DAYS = int(_env("TRACK17_BACKFILL_DAYS", "30") or 30)
 BACKEND_SYNC_SECONDS = int(_env("BACKEND_SYNC_SECONDS", "1800") or 1800)
 # The Creative DB scan (creative_db.py): how often the main ad account is checked for ads that earned a breakdown.
-CREATIVE_DB_SCAN_SECONDS = max(300, int(_env("CREATIVE_DB_SCAN_SECONDS", "2700") or 2700))
+CREATIVE_DB_SCAN_SECONDS = max(300, int(_env("CREATIVE_DB_SCAN_SECONDS", "10800") or 10800))
 
 # The hub's agent (agent.py): Claude answering questions about the store and the ads.
 ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY")
