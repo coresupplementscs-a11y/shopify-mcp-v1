@@ -294,6 +294,7 @@ async def sync() -> dict:
     try:
         import hub                              # email sales recorded as Google / Direct / a best guess
         hub.repair_email_sales()
+        hub.repair_best_matches()               # best matches on an ad the order never bought from, or a returning customer's
     except Exception as e:
         log.warning("email repair: %s", type(e).__name__)
     try:

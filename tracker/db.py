@@ -893,9 +893,51 @@ def _is_assigned_credit(rec: Any) -> bool:
                  or rec.get("identity_refreshed") in ("best_match", "meta_claim")))
 
 
+SHOPIFY_CHANNEL = "Shopify"                         # a sale no ad brought and none may be credited to
+NO_AD_SOURCES = ("returning customer", "no ad")     # the `source` that says why (hub.repair_best_matches)
+
+
+def _is_shopify_label(rec: Any) -> bool:
+    return isinstance(rec, dict) and rec.get("channel") == SHOPIFY_CHANNEL and rec.get("source") in NO_AD_SOURCES
+
+
+def relabel_no_ad(order_id: str, reason: str) -> bool:
+    """A sale a best match credited (source best_match / best_guess), or one no ad brought (Direct, Google,
+    one of our landing pages), that must never sit on an ad: its record becomes channel "Shopify", source
+    `reason` ("returning customer" or "no ad"), meta False, no ad. `repaired_from` keeps what it said.
+    Never touches a real ad click (source browser / click) or Meta's own report (meta_claim), an email
+    sale or a record already labelled. Nothing is sent to Meta. True when the record changed."""
+    with _lock:
+        row = _c().execute("SELECT attribution FROM orders WHERE order_id=?", (str(order_id),)).fetchone()
+        try:
+            rec = json.loads(row["attribution"]) if row and row["attribution"] else None
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict) or rec.get("email") or rec.get("channel") == "Email or SMS" or _is_shopify_label(rec):
+            return False
+        if rec.get("meta") and rec.get("source") not in BEST_SOURCES:
+            return False                        # a real click, Meta's own report, or a click that named no ad
+        if rec.get("identity_refreshed") == "meta_claim" or rec.get("source") == "meta_claim":
+            return False
+        fresh = {k: v for k, v in rec.items() if k not in _CREDIT_KEYS and k not in (
+            "repaired_from", "email", "click_at", "ambiguous")}
+        fresh.update(meta=False, click=False, source=reason, channel=SHOPIFY_CHANNEL, ad_id=None, adset_id=None,
+                     campaign_id=None, ad_name="", adset_name="", campaign_name="", ambiguous=False,
+                     best_match_checked=time.time(),
+                     repaired_from={"channel": rec.get("meta_claimed") or rec.get("channel"),
+                                    "source": rec.get("source") or "", "ad_name": rec.get("ad_name") or "",
+                                    "adset_name": rec.get("adset_name") or "",
+                                    "campaign_name": rec.get("campaign_name") or "",
+                                    "repaired_at": round(time.time())})
+        _c().execute("UPDATE orders SET attribution=? WHERE order_id=?", (json.dumps(fresh, default=str), str(order_id)))
+        return True
+
+
 def keep_assigned_credit(old: Any, new: dict) -> dict:
     """`new` (a record decided again from the browser) with the best-match / Meta-claim credit of `old`
-    kept, unless `new` itself names an ad from a real click."""
+    kept, unless `new` itself names an ad from a real click. A "Shopify" label (relabel_no_ad) is kept too."""
+    if _is_shopify_label(old) and not (new.get("ad_id") or new.get("ad_name")):
+        return {**new, **{k: old[k] for k in (*_CREDIT_KEYS, "repaired_from") if k in old}}
     if not _is_assigned_credit(old) or new.get("ad_id") or new.get("ad_name"):
         return new
     return {**new, **{k: old[k] for k in _CREDIT_KEYS if k in old}}

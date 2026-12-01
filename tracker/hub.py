@@ -1810,6 +1810,49 @@ def needs_best_match(rec: Any) -> bool:
     return _best_match_channel(rec.get("channel"))
 
 
+# 1 Dec 2026 (Marwan: "these are shopify sales"; #c5190 a subscription and #c5192 x6 of Amino Acid
+# Capsuless, a returning customer, both credited to organs ads): a best match only ever lands on an ad of
+# the product line the order bought (LINES), and never on a returning customer's order. Such a sale is
+# Shopify's own: channel "Shopify", source "returning customer" or "no ad", counted as Not from Meta.
+RETURNING = "returning customer"
+NO_AD = "no ad"
+
+
+def returning_customer(order: dict, rows: Optional[list] = None) -> bool:
+    """The order's buyer had bought before: Shopify's customer.orders_count says more than this order, minus
+    the buyer's later orders the store holds in `rows` (stored orders; orders_count only grows, so a new
+    buyer who came back a week later must not turn their first order into a returning one's).
+    False when Shopify gave no count."""
+    cust = order.get("customer") if isinstance(order.get("customer"), dict) else {}
+    try:
+        total = int(cust.get("orders_count"))
+    except (TypeError, ValueError):
+        return False
+    if total <= 1:
+        return False
+    later = 0
+    cid, made = str(cust.get("id") or ""), tracking._parse_time(order.get("created_at"))
+    if cid and made is not None:
+        for r in rows or []:
+            oj = r.get("order_json") if isinstance(r.get("order_json"), dict) else {}
+            oc = oj.get("customer") if isinstance(oj.get("customer"), dict) else {}
+            t = tracking._parse_time(oj.get("created_at"))
+            if str(oj.get("id")) != str(order.get("id")) and str(oc.get("id") or "") == cid and t is not None and t > made:
+                later += 1
+    return total - 1 - later >= 1
+
+
+def _ads_of_line(clicks: dict, line: str) -> dict:
+    """The ads in `clicks` whose campaign belongs to product line `line`."""
+    return {k: ad for k, ad in (clicks or {}).items()
+            if _line_of_campaign(ad.get("campaign_name"), ad.get("campaign_id")) == line}
+
+
+def _not_a_real_click(rec: dict) -> bool:
+    """A record no real ad click or Meta report is behind: no Meta credit, or a best match / best guess."""
+    return not rec.get("meta") or rec.get("source") in db.BEST_SOURCES
+
+
 def _fallback_hours(clicks: dict, hour: int) -> list:
     """The latest two hours of the day Meta has link clicks for, up to `hour` (all of the day's when
     none is that early): for a first visit whose own hours show no clicks (yet)."""
@@ -1831,6 +1874,7 @@ async def persist_best_matches(report: Optional[list] = None, wait: float = BEST
     tz = await meta_ads.account_tz(config.MAIN_AD_ACCOUNT_ID)
     credited = 0
     note = report.append if isinstance(report, list) else (lambda _x: None)
+    context = db.orders_since(now - CLAIM_DAYS * 86400, ("sent", "skipped"))
     for r in db.orders_since(now - CLAIM_DAYS * 86400, ("sent",)):
         if only_order_id is not None and str(r["order_id"]) != str(only_order_id):
             continue
@@ -1840,6 +1884,12 @@ async def persist_best_matches(report: Optional[list] = None, wait: float = BEST
         # A Meta click that named no ad is looked at too, after Meta's report had its chance.
         if (not needs_best_match(rec) or ts is None or now - ts < wait
                 or str(r.get("kind") or "") not in ("purchase", "")):
+            continue
+        if _not_a_real_click(rec) and returning_customer(o, context):
+            # A returning customer's order is Shopify's own sale, never an ad's.
+            if db.relabel_no_ad(str(r["order_id"]), RETURNING):
+                log.info("Order %s: a returning customer; recorded as a Shopify sale, no ad", o.get("name"))
+            note({"order": o.get("name"), "result": RETURNING})
             continue
         final = now - ts >= final_after
         sess = db.find_session_by_checkout(str(o.get("checkout_token") or ""))
@@ -1854,6 +1904,14 @@ async def persist_best_matches(report: Optional[list] = None, wait: float = BEST
         if clicks is None or countries is None:
             note({"order": o.get("name"), "result": "later", "why": "Meta's report could not be read"})
             continue                            # Meta unreadable just now: the next sync tries again
+        line = _line_of_order(o)
+        clicks = _ads_of_line(clicks, line)     # only an ad of the product line the order bought
+        if not clicks and line == REST_LINE and _not_a_real_click(rec):
+            # An old product no ad of ours sells: Shopify's own sale.
+            if db.relabel_no_ad(str(r["order_id"]), NO_AD):
+                log.info("Order %s: bought no product an ad sells; recorded as a Shopify sale, no ad", o.get("name"))
+            note({"order": o.get("name"), "result": NO_AD})
+            continue
         addr = o.get("shipping_address") or o.get("billing_address") or {}
         country = str(addr.get("country_code") or "").upper()
         hours = [h for h in (when.hour - 1, when.hour) if h >= 0]
@@ -1881,6 +1939,41 @@ async def persist_best_matches(report: Optional[list] = None, wait: float = BEST
                      ad.get("adset_name"), ad.get("ad_name"), detail["clicks"], detail["next_clicks"],
                      "" if final else ", provisional")
     return credited
+
+
+def repair_best_matches(days: int = 30, report: Optional[list] = None) -> int:
+    """The sent new sales of the last `days` a best match / best guess put on an ad that the order should
+    never have been credited to: a returning customer's order, or one with nothing from the ad's product
+    line. The ad credit is removed and the sale relabelled channel "Shopify" (source "returning customer"
+    or "no ad"), `repaired_from` noting what it said. A real ad click (source browser) and Meta's own
+    report (meta_claim) are never touched. Idempotent. Nothing is sent to Meta. Run by the backend sync,
+    and by POST /hub/api/best-match-repair/run. `report` (a list) gets one line per sale repaired."""
+    note = report.append if isinstance(report, list) else (lambda _x: None)
+    since = time.time() - days * 86400
+    context = db.orders_since(since, ("sent", "skipped"))
+    fixed = 0
+    for r in db.orders_since(since, ("sent",)):
+        rec = r.get("attribution") if isinstance(r.get("attribution"), dict) else None
+        o = r.get("order_json") if isinstance(r.get("order_json"), dict) else {}
+        made = tracking._parse_time(o.get("created_at"))
+        if made is not None and made < since:
+            continue                            # received in the window, but placed before it
+        if (rec is None or str(r.get("kind") or "") not in ("purchase", "") or not rec.get("meta")
+                or rec.get("source") not in db.BEST_SOURCES):
+            continue
+        if returning_customer(o, context):
+            why = RETURNING
+        elif _line_of_campaign(rec.get("campaign_name"), rec.get("campaign_id")) != _line_of_order(o):
+            why = NO_AD
+        else:
+            continue
+        if db.relabel_no_ad(str(r["order_id"]), why):
+            fixed += 1
+            note({"order": o.get("name"), "result": "repaired", "why": why, "old_source": rec.get("source"),
+                  "old_ad": f"{rec.get('campaign_name')} > {rec.get('adset_name')} > {rec.get('ad_name')}"})
+            log.info("Order %s: best match on %s removed (%s); now a Shopify sale", o.get("name"),
+                     rec.get("ad_name"), why)
+    return fixed
 
 
 async def best_match_for_order(order_id: str) -> None:
@@ -3384,6 +3477,17 @@ async def api_email_repair(request: Request) -> dict:
     return {"repaired": n, "report": report, "error": ""}
 
 
+async def api_best_match_repair(request: Request) -> dict:
+    """Run the best-match repair now (it also runs in every backend sync) and say what it did."""
+    report: list = []
+    try:
+        n = repair_best_matches(report=report)
+    except Exception as e:
+        log.exception("hub: best match repair failed")
+        return {"repaired": 0, "report": report, "error": type(e).__name__}
+    return {"repaired": n, "report": report, "error": ""}
+
+
 async def api_backend_sync(request: Request) -> dict:
     """Read Shopify and 17TRACK now instead of at the next half hour."""
     if not backend._state["running"]:
@@ -3567,6 +3671,7 @@ routes = [
     Route("/hub/api/backend/sync", _api(api_backend_sync, post=True), methods=["POST"]),
     Route("/hub/api/best-matches/run", _api(api_best_matches, post=True), methods=["POST"]),
     Route("/hub/api/email-repair/run", _api(api_email_repair, post=True), methods=["POST"]),
+    Route("/hub/api/best-match-repair/run", _api(api_best_match_repair, post=True), methods=["POST"]),
     Route("/hub/api/database", _api(api_database), methods=["GET"]),
     Route("/hub/api/stock", _api(api_stock), methods=["GET"]),
     Route("/hub/api/stock", _api(api_stock_set, post=True), methods=["POST"]),

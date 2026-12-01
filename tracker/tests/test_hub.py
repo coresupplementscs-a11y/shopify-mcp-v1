@@ -69,6 +69,9 @@ def make_order(oid, ts=None, **over):
     return o
 
 
+ORGANS_ITEMS = [{"title": "SpermFuel+", "quantity": 1, "product_id": 15467646189821}]   # the organs line (hub.LINES)
+
+
 class FakeShopify:
     def __init__(self):
         self.orders, self.fail, self.listings = [], None, 0
@@ -4136,7 +4139,7 @@ def test_the_sync_credits_an_old_no_ad_sale_to_its_best_match_and_final(monkeypa
     tz = ZoneInfo("America/Toronto")
     first = _dt.datetime(2026, 11, 11, 14, 7, tzinfo=tz).timestamp()
     sale = time.time() - 5 * 3600
-    o = make_order(901, ts=sale, shipping_address={"country_code": "AU"}, checkout_token="chk901")
+    o = make_order(901, ts=sale, shipping_address={"country_code": "AU"}, checkout_token="chk901", line_items=ORGANS_ITEMS)
     db.upsert_order(o); db.mark_order("901", "sent", kind="purchase")
     db.set_order_attribution("901", {"meta": False, "channel": "Direct"})
     db.upsert_session("cl-901", checkout_token="chk901")
@@ -4159,7 +4162,7 @@ def test_the_sync_credits_an_old_no_ad_sale_to_its_best_match_and_final(monkeypa
     assert rec["best_match_checked"]                                                  # older than 3 h: final
     assert asyncio.run(hub.persist_best_matches()) == 0                               # once
     # 21 Nov 2026: a young sale is credited at once too (no 3 h wait), provisionally: not checked yet.
-    young = make_order(902, ts=time.time() - 600, shipping_address={"country_code": "AU"}, checkout_token="chk902")
+    young = make_order(902, ts=time.time() - 600, shipping_address={"country_code": "AU"}, checkout_token="chk902", line_items=ORGANS_ITEMS)
     db.upsert_order(young); db.mark_order("902", "sent", kind="purchase")
     db.set_order_attribution("902", {"meta": False, "channel": "Direct"})
     db.upsert_session("cl-902", checkout_token="chk902")
@@ -4408,7 +4411,7 @@ def test_the_sync_names_an_unnamed_meta_click_by_its_best_match(monkeypatch):
     from zoneinfo import ZoneInfo
     tz = ZoneInfo("America/Toronto")
     sale = time.time() - 5 * 3600
-    o = make_order(911, ts=sale, shipping_address={"country_code": "GB"}, checkout_token="chk911")
+    o = make_order(911, ts=sale, shipping_address={"country_code": "GB"}, checkout_token="chk911", line_items=ORGANS_ITEMS)
     db.upsert_order(o); db.mark_order("911", "sent", kind="purchase")
     db.set_order_attribution("911", {"v": 6, "meta": True, "source": "browser", "click": True, "ad_id": None,
                                      "ad_name": "", "adset_name": "", "campaign_name": "", "channel": "Meta ads"})
@@ -4448,11 +4451,12 @@ def _best_match_world(monkeypatch, clicks, countries=None):
     return world
 
 
-def _best_match_sale(world, oid, age, rec, visit_before=300):
+def _best_match_sale(world, oid, age, rec, visit_before=300, **order_over):
     """A sent sale `age` seconds old, its buyer's first visit `visit_before` seconds before it; returns
     the hour of that visit in the ad account's time zone."""
     sale = time.time() - age
-    db.upsert_order(make_order(oid, ts=sale, shipping_address={"country_code": "AU"}, checkout_token=f"chk{oid}"))
+    db.upsert_order(make_order(oid, ts=sale, shipping_address={"country_code": "AU"}, checkout_token=f"chk{oid}",
+                                **{"line_items": ORGANS_ITEMS, **order_over}))
     db.mark_order(str(oid), "sent", kind="purchase")
     db.set_order_attribution(str(oid), rec)
     db.upsert_session(f"cl-{oid}", checkout_token=f"chk{oid}")
@@ -4736,3 +4740,88 @@ def test_agents_links_use_the_strategist_call_id():
     res = agents._results(ads, {"A3": {"id": 7, "name": "T7 UGC"}, "A1": {"id": 5, "name": "T5"}})
     assert res["creative_hub"] == [{"name": "SC-1119-1", "url": config.CREATIVE_URL + "?call=SC-1119-1"},
                                    {"name": "T7 UGC", "url": config.CREATIVE_URL + "?test=7"}]
+
+
+# 1 Dec 2026 (#c5190, #c5192): a best match only lands on an ad of the line the order bought, never on a
+# returning customer's order; such a sale is Shopify's own.
+AMINO = [{"title": "Amino Acid Capsuless", "quantity": 6, "product_id": 777000111}]
+
+
+def _returning(count, cid=4242):
+    return {"customer": {"id": cid, "email": "old@example.com", "orders_count": count}}
+
+
+def test_a_returning_customers_order_is_never_best_matched_and_shows_as_a_shopify_sale(monkeypatch):
+    world = _best_match_world(monkeypatch, {})
+    hour = _best_match_sale(world, 2001, 600, {"meta": False, "channel": "Direct"}, **_returning(4))
+    world["clicks"].update({"C5": _bm_ad("C5", hour, 14)})
+    report = []
+    assert asyncio.run(hub.persist_best_matches(report)) == 0, report
+    rec = _attr(2001)
+    assert rec["meta"] is False and rec["channel"] == "Shopify" and rec["source"] == "returning customer"
+    assert not rec.get("ad_id") and rec["repaired_from"]["channel"] == "Direct"
+    assert report[0]["result"] == "returning customer"
+    assert not hub._meta_credited({"type": "new_sale", "credit": rec})
+    assert asyncio.run(hub.persist_best_matches()) == 0                      # looked at once, not again
+
+
+def test_a_new_customer_is_still_best_matched_even_when_they_bought_again_later(monkeypatch):
+    world = _best_match_world(monkeypatch, {})
+    hour = _best_match_sale(world, 2002, 3600, {"meta": False, "channel": "Direct"}, **_returning(2))
+    # their second order, 10 minutes ago: orders_count 2 now, but this first one was their first
+    db.upsert_order(make_order(2003, ts=time.time() - 600, **_returning(2)))
+    db.mark_order("2003", "sent", kind="purchase")
+    world["clicks"].update({"C5": _bm_ad("C5", hour, 14)})
+    assert asyncio.run(hub.persist_best_matches(only_order_id="2002")) == 1
+    assert _attr(2002)["ad_id"] == "C5" and _attr(2002)["source"] == "best_match"
+    # A count of 1 or none is a new customer.
+    assert not hub.returning_customer(make_order(1, **_returning(1)), []) and not hub.returning_customer(make_order(1), [])
+
+
+def test_an_order_with_nothing_from_the_ads_line_is_never_best_matched_to_that_ad(monkeypatch):
+    world = _best_match_world(monkeypatch, {})
+    hour = _best_match_sale(world, 2004, 600, {"meta": False, "channel": "Direct"}, line_items=AMINO)
+    world["clicks"].update({"C5": _bm_ad("C5", hour, 14)})                    # only an organs ad was clicked
+    report = []
+    assert asyncio.run(hub.persist_best_matches(report)) == 0, report
+    rec = _attr(2004)
+    assert rec["meta"] is False and rec["channel"] == "Shopify" and rec["source"] == "no ad" and not rec.get("ad_id")
+    assert report[0]["result"] == "no ad"
+    # The organs product itself is still matched to the organs ad.
+    hour = _best_match_sale(world, 2005, 600, {"meta": False, "channel": "Direct"})
+    assert asyncio.run(hub.persist_best_matches(only_order_id="2005")) == 1 and _attr(2005)["ad_id"] == "C5"
+
+
+def test_the_repair_removes_wrong_best_matches_and_leaves_real_clicks_and_meta_claims(monkeypatch):
+    now = time.time()
+    ad = {"ad_id": "C5", "ad_name": "Ad C5", "adset_name": "Set C5", "campaign_name": "organs", "campaign_id": "9"}
+    bm = {"meta": True, "channel": "Meta ads", "source": "best_match", "meta_claimed": "Direct",
+          "identity_refreshed": "best_match", "best_match": {"strength": "clear"}, "best_match_checked": now, **ad}
+
+    def stored_sale(oid, rec, age=3600, **over):
+        db.upsert_order(make_order(oid, ts=now - age, **over)); db.mark_order(str(oid), "sent", kind="purchase")
+        db.set_order_attribution(str(oid), rec)
+    stored_sale(3001, bm, line_items=AMINO)                                    # wrong line
+    stored_sale(3002, {**bm, "source": "best_guess"}, line_items=ORGANS_ITEMS, **_returning(3))   # returning
+    stored_sale(3003, bm, line_items=ORGANS_ITEMS)                             # right product, new buyer: stays
+    click = {"meta": True, "channel": "Meta ads", "source": "browser", "click": True, **ad}
+    stored_sale(3004, click, line_items=AMINO, **_returning(5))                # a real click: untouched
+    claim = {**bm, "source": "meta_claim", "identity_refreshed": "meta_claim"}
+    stored_sale(3005, claim, line_items=AMINO, **_returning(5))                # Meta's own report: untouched
+    stored_sale(3006, {"meta": False, "channel": "Google"}, line_items=AMINO)  # no best match: not this repair's
+    stored_sale(3007, bm, age=40 * 86400, line_items=AMINO)                    # older than 30 days
+    before = {k: json.dumps(_attr(k), sort_keys=True) for k in (3003, 3004, 3005, 3006, 3007)}
+    report = []
+    assert hub.repair_best_matches(report=report) == 2, report
+    assert {r["order"]: r["why"] for r in report} == {"#c3001": "no ad", "#c3002": "returning customer"}
+    r1, r2 = _attr(3001), _attr(3002)
+    assert r1["channel"] == "Shopify" and r1["source"] == "no ad" and r1["meta"] is False and not r1["ad_id"]
+    assert r1["repaired_from"]["source"] == "best_match" and r1["repaired_from"]["ad_name"] == "Ad C5"
+    assert r1["repaired_from"]["channel"] == "Direct" and "best_match" not in r1 and "meta_claimed" not in r1
+    assert r2["source"] == "returning customer" and r2["repaired_from"]["source"] == "best_guess"
+    assert {k: json.dumps(_attr(k), sort_keys=True) for k in before} == before
+    assert hub.repair_best_matches(report=[]) == 0                              # twice changes nothing
+    assert not hub._meta_credited({"type": "new_sale", "credit": r1})            # Not from Meta in every tab and the funnel
+    # A browser re-decision can't wipe the label.
+    assert db.keep_assigned_credit(r1, {"meta": False, "channel": "Direct"})["channel"] == "Shopify"
+    assert db.relabel_no_ad("3004", "no ad") is False and db.relabel_no_ad("3005", "no ad") is False
