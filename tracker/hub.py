@@ -965,6 +965,11 @@ def product_map(camps: dict[str, dict], facts: list[dict], ad_campaigns: dict[st
         if not found:
             words = _words(c["campaign_name"])
             found = {pid for pid, t in norm.items() if any(w in t for w in words)}
+        # Dec 6 2026 (Marwan, Product ROAS 0.00x on loads sales): one line's product ids are one product; a campaign selling one sells them all.
+        for ln in LINES.values():
+            ids = {str(i) for i in ln["product_ids"]}
+            if found & ids:
+                found = found | ids
         out[k] = found
     return out, titles
 

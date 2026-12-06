@@ -2590,6 +2590,17 @@ def test_a_campaign_sells_the_main_line_of_its_sales_not_the_add_ons():
                                 "campaigns": ["Sperm scale", "SpermFuel CBO"]}]
 
 
+def test_one_lines_products_count_as_one_product():
+    # Dec 6 2026: the loads PDP is the same capsule as the organs product; selling one is selling both.
+    rows = [row("A1", "C1", "Organs CBO", 100), row("A2", "C2", "Other CBO", 50)]
+    learned = [fact(i, 49.99, [line(15467646189821, "SpermFuel+", 49.99)], campaign_id="C1") for i in range(4)] +               [fact(20 + i, 30.0, [line(111, "Something", 30)], campaign_id="C2") for i in range(3)]
+    mapping, _ = hub.product_map(hub._campaigns(rows), learned, {})
+    assert mapping["C1"] == {"15467646189821", "15557396955389"}
+    assert mapping["C2"] == {"111"}
+    adv = hub._advertising(rows, None, learned, [fact(50, 49.99, [line(15557396955389, "SpermFuel+", 49.99)])])
+    assert adv["count"] == 1 and adv["revenue"] == 49.99
+
+
 def test_overview_leads_with_product_roas(client, shop, meta, monkeypatch):
     monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123"])
     tz, today = config.store_tz(), hub._today()
