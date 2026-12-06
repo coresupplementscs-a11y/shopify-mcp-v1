@@ -4236,6 +4236,14 @@ def test_mrr_of_the_old_spermfuel_lists_under_the_archive():
     assert hub._line_of_order(rebill) == "archive" and hub._line_of_order(organs) == "organs"
 
 
+def test_loads_pdp_product_counts_as_organs():
+    # Dec 6 2026: the loads funnel's own PDP (15557396955389, /products/spermfuel-loads) is organs' too
+    for pid in (15557396955389, "15557396955389"):
+        assert hub._line_of_order({"line_items": [{"title": "SpermFuel+", "product_id": pid}]}) == "organs"
+    assert hub._line_of_order({"line_items": [{"title": "SpermFuel+", "handle": "spermfuel-loads"}]}) == "organs"
+    assert hub._line_of_order({"line_items": [{"title": "SpermFuel+", "product_handle": "spermfuel-loads"}]}) == "organs"
+
+
 
 
 # =====================================================================================

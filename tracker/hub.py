@@ -2717,8 +2717,10 @@ async def api_account(request: Request) -> dict:
 # grow, and an account's ids share their last four digits, so "from organs on" is id >= organs' id with
 # the same ending. Without this a new campaign's spend and ad rows sat in the Archive while its sales
 # counted under Organs.
+# Dec 6 2026 (Marwan): the loads funnel's PDP (Shopify 15557396955389, /products/spermfuel-loads) is the same SpermFuel+ on its own page; its sales are organs' too.
 LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline"), "campaign_from_id": "120251183489780610",
-                    "product_ids": ("15467646189821",), "handles": ("bloodline-ancestral-fertility",)}}
+                    "product_ids": ("15467646189821", "15557396955389"),
+                    "handles": ("bloodline-ancestral-fertility", "spermfuel-loads")}}
 REST_LINE = "archive"
 DEFAULT_LINE = "organs"
 
