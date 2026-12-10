@@ -312,14 +312,19 @@ def purchase_split(actions: Any) -> tuple[Optional[float], Optional[float]]:
     return _window(entry, CLICK_WINDOW), _window(entry, VIEW_WINDOW)
 
 
-def _split(row: dict) -> dict:
+def _split(row: dict, rate: float = 1.0) -> dict:
     """The click/view keys for one ad, or {} when Meta gave no split for its
-    sales at all (the hub then shows the total alone)."""
+    sales at all (the hub then shows the total alone). The two value keys are in
+    the store's currency: `rate` takes them there from the ad account's."""
     actions, values = row.get("actions"), row.get("action_values")
     split = (*purchase_split(actions), *purchase_split(values))
     reported = any(CLICK_WINDOW in e or VIEW_WINDOW in e
                    for e in (_purchase_entry(actions), _purchase_entry(values)) if e)
-    return dict(zip(SPLIT_KEYS, split)) if reported else {}
+    out = dict(zip(SPLIT_KEYS, split)) if reported else {}
+    for k in ("meta_click_value", "meta_view_value"):
+        if out.get(k) is not None:
+            out[k] = _m(out[k], rate)
+    return out
 
 
 async def account_ads(account_id: str, ttl: float = 600) -> dict:
@@ -353,6 +358,82 @@ async def account_info(account_id: str) -> dict:
         return hit
     data = await _get(f"act_{account_id}", {"fields": "name,currency,timezone_name"}, ads_token())
     return _store(key, data, 3600)
+
+
+# --- money: every number out of this module is in the store's currency -------------------------
+# Dec 10 2026: Meta reports spend, costs, budgets and its own purchase values in each ad account's
+# currency (Core Supplements 2 is CAD), while the store and every Shopify number are in USD. A rate
+# is applied ONCE, the moment a row comes off Meta's wire; everything cached or saved after that
+# (_cache, _last_good, meta:lifetime:*, meta:hourly_purchases:*) is already in the store's currency,
+# so nothing is converted again on read.
+FX_URL = "https://api.frankfurter.app/latest"      # free, no key; the request carries no user data
+FX_TTL = 12 * 3600                                 # a rate is asked again after 12 hours
+FX_TIMEOUT = 4.0                                   # a page never waits longer than this for a rate
+FX_RETRY = 600                                     # after a failed ask, don't ask again for 10 minutes
+FX_FALLBACK = {("CAD", "USD"): 0.72}               # only when no rate was ever fetched and saved
+
+
+def store_currency() -> str:
+    return str(getattr(config, "STORE_CURRENCY", "") or "USD").upper()
+
+
+def _fx_saved(key: str) -> tuple[float, float]:
+    """(read at, rate) of a rate saved in the database, (0.0, 0.0) when there is none."""
+    try:
+        saved = json.loads(db.kv_get(key) or "null")
+        rate = float(saved.get("rate"))
+        if math.isfinite(rate) and rate > 0:
+            return float(saved.get("at") or 0), rate
+    except Exception:
+        pass
+    return 0.0, 0.0
+
+
+async def fx_rate(from_cur: Any, to_cur: Any) -> float:
+    """Multiply an amount in `from_cur` by this to get `to_cur`. Same currency (or a blank one):
+    1.0 with no request. Otherwise frankfurter.app's rate, kept in memory and in the database for
+    12 hours; when the ask fails the last saved rate stands in (however old), and only when none
+    was ever saved a built-in table does. Never raises and never takes longer than FX_TIMEOUT."""
+    a, b = str(from_cur or "").strip().upper(), str(to_cur or "").strip().upper()
+    if not a or not b or a == b:
+        return 1.0
+    mem = f"fx:{a}:{b}"
+    hit = _cached(mem)
+    if hit is not None:
+        return hit
+    at, saved = _fx_saved(mem)
+    if saved and time.time() - at < FX_TTL:
+        return _store(mem, saved, FX_TTL - (time.time() - at))
+    try:
+        resp = await _http().get(FX_URL, params={"from": a, "to": b}, timeout=FX_TIMEOUT)
+        rate = float((resp.json().get("rates") or {}).get(b))
+        if resp.status_code >= 400 or not (math.isfinite(rate) and rate > 0):
+            raise ValueError("no rate")
+    except Exception as e:
+        log.info("fx rate %s->%s unavailable (%s); using the last saved rate", a, b, type(e).__name__)
+        if saved:
+            return _store(mem, saved, FX_RETRY)
+        table = FX_FALLBACK.get((a, b)) or (1 / FX_FALLBACK[(b, a)] if (b, a) in FX_FALLBACK else 0.0)
+        if not table:
+            log.warning("fx rate %s->%s unknown: amounts are left as they are", a, b)
+        return _store(mem, table or 1.0, FX_RETRY)         # the table is never saved: a real rate replaces it
+    try:
+        db.kv_set(mem, json.dumps({"at": time.time(), "rate": rate}))
+    except Exception:
+        log.warning("meta_ads: could not save the %s->%s rate", a, b, exc_info=True)
+    return _store(mem, rate, FX_TTL)
+
+
+async def account_rate(account_id: Any) -> float:
+    """The rate from an ad account's currency to the store's. 1.0 when the account is already in it."""
+    info = await account_info(str(account_id))
+    return await fx_rate(info.get("currency"), store_currency())
+
+
+def _m(value: Any, rate: float) -> float:
+    """An amount from Meta, in the store's currency (untouched when the rate is 1)."""
+    v = _num(value)
+    return v if rate == 1.0 else round(v * rate, 6)
 
 
 _last_good: dict[str, tuple[float, dict]] = {}     # insights key -> (read at, the last full read)
@@ -395,9 +476,11 @@ async def ad_insights(since: str, until: str, ttl: float = 300, accounts: Option
     for acct in accounts or config.META_AD_ACCOUNT_IDS:
         try:
             info = await account_info(acct)
-            currency = currency or info.get("currency", "")
+            rate = await fx_rate(info.get("currency"), store_currency())
+            currency = store_currency()             # the rows below are in it, whatever the account's own is
             read.append({"id": acct, "name": info.get("name", ""), "currency": info.get("currency", ""),
-                             "timezone": info.get("timezone_name", "")})
+                             "timezone": info.get("timezone_name", ""),
+                             **({"rate_to_store": rate} if rate != 1.0 else {})})
             for r in await _paged(f"act_{acct}/insights", {
                     "level": "ad", "fields": AD_FIELDS, "limit": 500,
                     "time_range": json.dumps({"since": since, "until": until}),
@@ -407,14 +490,14 @@ async def ad_insights(since: str, until: str, ttl: float = 300, accounts: Option
                     "campaign_id": r.get("campaign_id", ""), "campaign_name": r.get("campaign_name", ""),
                     "adset_id": r.get("adset_id", ""), "adset_name": r.get("adset_name", ""),
                     "ad_id": r.get("ad_id", ""), "ad_name": r.get("ad_name", ""),
-                    "spend": _num(r.get("spend")), "impressions": int(_num(r.get("impressions"))),
+                    "spend": _m(r.get("spend"), rate), "impressions": int(_num(r.get("impressions"))),
                     "clicks": int(_num(r.get("clicks"))),
                     "meta_purchases": purchases(r.get("actions")),
-                    "meta_value": purchases(r.get("action_values")),
+                    "meta_value": _m(purchases(r.get("action_values")), rate),
                     "meta_add_to_carts": add_to_carts(r.get("actions")),
                     "link_clicks": int(_num(r.get("inline_link_clicks"))),
                     "meta_checkouts": checkouts(r.get("actions")),
-                    **_split(r),
+                    **_split(r, rate),
                 })
         except MetaReadError as e:
             errors.append(f"act_{acct}: {e}")
@@ -463,7 +546,10 @@ def saved_lifetime(account_id: str) -> tuple[list[dict], float]:
         return hit[1], hit[0]
     try:
         saved = json.loads(db.kv_get(f"meta:lifetime:{acct}") or "null")
-        if isinstance(saved, dict) and isinstance(saved.get("rows"), list):
+        # Saved rows are in the currency noted beside them (none noted: they predate the conversion
+        # and came from a USD account); if the store's currency was changed they are read again.
+        if (isinstance(saved, dict) and isinstance(saved.get("rows"), list)
+                and str(saved.get("currency") or store_currency()).upper() == store_currency()):
             _lifetime_good[acct] = (float(saved.get("at") or 0), saved["rows"])
             return saved["rows"], float(saved.get("at") or 0)
     except Exception:
@@ -473,8 +559,8 @@ def saved_lifetime(account_id: str) -> tuple[list[dict], float]:
 
 async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list[dict], str]:
     """(rows, error): one row per ad of the account, lifetime. Row keys: the ids and names,
-    spend, impressions, clicks, link_clicks, video_3s (3-second views), thruplays, created (the
-    day the ad was created, YYYY-MM-DD or ""). Meta is asked only when the last full read (kept
+    spend (in the store's currency), impressions, clicks, link_clicks, video_3s (3-second views),
+    thruplays, created (the day the ad was created, YYYY-MM-DD or ""). Meta is asked only when the last full read (kept
     in the database too) is older than `ttl`; when Meta can't answer, that last read stands in,
     with the error said."""
     acct = str(account_id).removeprefix("act_")
@@ -486,6 +572,7 @@ async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list
     until = dt.date.today()
     since = until - dt.timedelta(days=LIFETIME_DAYS)
     try:
+        rate = await account_rate(acct)
         raw = await _paged(f"act_{acct}/insights", {
             "level": "ad", "fields": LIFETIME_FIELDS, "limit": 500,
             "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()})}, ads_token())
@@ -508,7 +595,7 @@ async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list
         rows.append({
             "account_id": acct, "campaign_id": r.get("campaign_id", ""), "campaign_name": r.get("campaign_name", ""),
             "adset_id": r.get("adset_id", ""), "adset_name": r.get("adset_name", ""),
-            "ad_id": ad_id, "ad_name": r.get("ad_name", ""), "spend": _num(r.get("spend")),
+            "ad_id": ad_id, "ad_name": r.get("ad_name", ""), "spend": _m(r.get("spend"), rate),
             "impressions": int(_num(r.get("impressions"))), "clicks": int(_num(r.get("clicks"))),
             "link_clicks": int(_num(r.get("inline_link_clicks"))),
             "video_3s": _action_total(r.get("actions"), "video_view"),
@@ -518,7 +605,7 @@ async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list
     now = time.time()
     _lifetime_good[acct] = (now, rows)
     try:
-        db.kv_set(f"meta:lifetime:{acct}", json.dumps({"at": now, "rows": rows}))
+        db.kv_set(f"meta:lifetime:{acct}", json.dumps({"at": now, "rows": rows, "currency": store_currency()}))
     except Exception:
         log.warning("meta_ads: could not save the lifetime read", exc_info=True)
     return rows, ""
@@ -536,14 +623,15 @@ async def purchases_by_age_gender(since: str, until: str) -> Optional[list[dict]
     out: dict[tuple, dict] = {}
     for acct in config.META_AD_ACCOUNT_IDS:
         try:
+            rate = await account_rate(acct)
             for r in await _paged(f"act_{acct}/insights", {
                     "level": "account", "fields": "spend,actions,action_values", "breakdowns": "age,gender",
                     "time_range": json.dumps({"since": since, "until": until})}, ads_token()):
                 k = (str(r.get("age") or ""), str(r.get("gender") or ""))
                 e = out.setdefault(k, {"age": k[0], "gender": k[1], "n": 0.0, "value": 0.0, "spend": 0.0})
                 e["n"] += purchases(r.get("actions"))
-                e["value"] += purchases(r.get("action_values"))
-                e["spend"] += _num(r.get("spend"))
+                e["value"] += _m(purchases(r.get("action_values")), rate)
+                e["spend"] += _m(r.get("spend"), rate)
         except MetaReadError as e:
             log.info("age and gender for act_%s unavailable: %s", acct, e)
             return None
@@ -563,11 +651,12 @@ async def daily_spend(since: str, until: str) -> Optional[dict]:
     out: dict[str, float] = {}
     for acct in config.META_AD_ACCOUNT_IDS:
         try:
+            rate = await account_rate(acct)
             for r in await _paged(f"act_{acct}/insights", {
                     "level": "account", "fields": "spend", "time_increment": 1,
                     "time_range": json.dumps({"since": since, "until": until})}, ads_token()):
                 day = r.get("date_start", "")
-                out[day] = out.get(day, 0.0) + _num(r.get("spend"))
+                out[day] = out.get(day, 0.0) + _m(r.get("spend"), rate)
         except MetaReadError as e:
             log.info("daily spend for act_%s unavailable: %s", acct, e)
             return None                         # not cached: the next refresh asks again
@@ -589,6 +678,7 @@ async def campaign_daily_spend(since: str, until: str) -> Optional[dict]:
     out: dict[str, list[dict]] = {}
     for acct in config.META_AD_ACCOUNT_IDS:
         try:
+            rate = await account_rate(acct)
             for r in await _paged(f"act_{acct}/insights", {
                     "level": "campaign", "fields": "campaign_id,campaign_name,spend", "time_increment": 1,
                     "limit": 500, "time_range": json.dumps({"since": since, "until": until})}, ads_token()):
@@ -596,7 +686,7 @@ async def campaign_daily_spend(since: str, until: str) -> Optional[dict]:
                 if day:
                     out.setdefault(day, []).append({"campaign_id": str(r.get("campaign_id") or ""),
                                                     "campaign_name": str(r.get("campaign_name") or ""),
-                                                    "spend": _num(r.get("spend"))})
+                                                    "spend": _m(r.get("spend"), rate)})
         except MetaReadError as e:
             log.info("campaign spend per day for act_%s unavailable: %s", acct, e)
             return None                         # not cached: the next refresh asks again
@@ -609,7 +699,7 @@ CHECKOUT_TYPES = ("omni_initiated_checkout", "initiate_checkout", "offsite_conve
 CAMPAIGN_FIELDS = ("id,name,status,effective_status,bid_strategy,created_time,daily_budget,lifetime_budget,"
                    "adsets.limit(1){optimization_goal,bid_strategy}")
 CAMPAIGN_STATS = ("campaign_id,spend,impressions,cpm,inline_link_clicks,unique_inline_link_clicks,"
-                  "inline_link_click_ctr,cost_per_inline_link_click,actions,action_values")
+                  "inline_link_click_ctr,cost_per_inline_link_click,actions,action_values,account_currency")
 
 
 def _first(actions: Any, types: tuple) -> float:
@@ -639,19 +729,21 @@ def _delivery(obj: dict) -> str:
     return eff.replace("_", " ").title() or "Off"
 
 
-def _metrics(st: dict, currency: str) -> dict:
-    """Ads Manager's numbers for one row of Meta's insights (empty: nothing in the range)."""
-    spend = _num(st.get("spend"))
+def _metrics(st: dict, currency: str, rate: float = 1.0) -> dict:
+    """Ads Manager's numbers for one row of Meta's insights (empty: nothing in the range).
+    The money ones (spend, costs, CPC, CPM, conversion value) are in `currency`, the store's:
+    `rate` takes them there from the ad account's own. ROAS is a ratio and stays as it is."""
+    spend = _m(st.get("spend"), rate)
     link = _num(st.get("inline_link_clicks"))
     atc = _first(st.get("actions"), ADD_TO_CART_TYPES)
     ic = _first(st.get("actions"), CHECKOUT_TYPES)
     res = purchases(st.get("actions"))
-    value = purchases(st.get("action_values"))
+    value = _m(purchases(st.get("action_values")), rate)
     return {
         "spend": round(spend, 2), "impressions": int(_num(st.get("impressions"))),
         "unique_link_clicks": int(_num(st.get("unique_inline_link_clicks"))), "link_clicks": int(link),
-        "cpc": round(_num(st.get("cost_per_inline_link_click")), 2) if link else None,
-        "cpm": round(_num(st.get("cpm")), 2) if st.get("impressions") else None,
+        "cpc": round(_m(st.get("cost_per_inline_link_click"), rate), 2) if link else None,
+        "cpm": round(_m(st.get("cpm"), rate), 2) if st.get("impressions") else None,
         "ctr": round(_num(st.get("inline_link_click_ctr")), 2) if st.get("impressions") else None,
         "add_to_carts": int(atc), "cost_per_add_to_cart": round(spend / atc, 2) if atc else None,
         "checkouts": int(ic), "cost_per_checkout": round(spend / ic, 2) if ic else None,
@@ -661,8 +753,8 @@ def _metrics(st: dict, currency: str) -> dict:
     }
 
 
-def _budget(obj: dict, none_label: str) -> dict:
-    daily, life = _num(obj.get("daily_budget")) / 100, _num(obj.get("lifetime_budget")) / 100
+def _budget(obj: dict, none_label: str, rate: float = 1.0) -> dict:
+    daily, life = _m(obj.get("daily_budget"), rate) / 100, _m(obj.get("lifetime_budget"), rate) / 100
     return {"budget": daily or life or None, "budget_type": "Daily" if daily else "Lifetime" if life else none_label}
 
 
@@ -692,12 +784,12 @@ async def level_table(level: str, parent: str, since: str, until: str, ttl: floa
         return hit
     rows, errors = [], []
     owners = [f"act_{a}" for a in config.META_AD_ACCOUNT_IDS] if level == "campaign" else [str(parent)]
-    try:
-        currency = (await account_info(config.META_AD_ACCOUNT_IDS[0])).get("currency", "")
-    except MetaReadError:
-        currency = ""
+    currency = store_currency()                 # every money number below is in it
     for owner in owners:
         try:
+            # Campaigns of an account: that account's rate. An ad set's or ad's account isn't in its id,
+            # so its rows carry the account_currency Meta reports beside their numbers.
+            owner_rate = await account_rate(_account_of(owner)) if _account_of(owner) else None
             items = _cached(f"{lv['list']}:{owner}")
             if items is None:
                 items = _store(f"{lv['list']}:{owner}", await _paged(f"{owner}/{lv['list']}", {
@@ -706,17 +798,26 @@ async def level_table(level: str, parent: str, since: str, until: str, ttl: floa
                 "level": level, "fields": f"{lv['id']},{CAMPAIGN_STATS.split(',', 1)[1]}", "limit": 500,
                 "time_range": json.dumps({"since": since, "until": until}),
                 "action_attribution_windows": json.dumps([CLICK_WINDOW, VIEW_WINDOW])}, ads_token())}
+            if owner_rate is None:              # the account's own currency, from the first row that names it
+                seen = next((s.get("account_currency") for s in stats.values() if s.get("account_currency")), "")
+                if not seen:                    # no row named it: the first account's, as before
+                    try:
+                        seen = (await account_info(config.META_AD_ACCOUNT_IDS[0])).get("currency", "")
+                    except MetaReadError:
+                        seen = currency         # unreadable: leave the amounts as Meta gave them
+                owner_rate = await fx_rate(seen, currency)
             for it in items:
                 iid = str(it.get("id") or "")
                 row = {"id": iid, "name": str(it.get("name") or ""), "on": str(it.get("status") or "") == "ACTIVE",
                        "delivery": _delivery(it), "created": str(it.get("created_time") or "")[:10],
-                       **_metrics(stats.get(iid) or {}, currency)}
+                       **_metrics(stats.get(iid) or {}, currency, owner_rate)}
                 if level == "campaign":
-                    row.update(campaign_id=iid, campaign_name=row["name"], bid_strategy=bid_label(it), **_budget(it, "Ad set budget"))
+                    row.update(campaign_id=iid, campaign_name=row["name"], bid_strategy=bid_label(it),
+                               **_budget(it, "Ad set budget", owner_rate))
                 elif level == "adset":
                     own = it.get("bid_strategy")
                     row.update(bid_strategy=bid_label({"bid_strategy": own, "adsets": {"data": [it]}}) if own or it.get("optimization_goal")
-                               else "Using campaign bid strategy", **_budget(it, "Using campaign budget"))
+                               else "Using campaign bid strategy", **_budget(it, "Using campaign budget", owner_rate))
                 else:
                     row.update(bid_strategy="Using ad set bid strategy", budget=None, budget_type="Using ad set budget")
                 rows.append(row)
@@ -1235,6 +1336,7 @@ async def hourly_ad_purchases(day: str) -> Optional[dict[tuple, dict]]:
     out: dict[tuple, dict] = {}
     for acct in config.META_AD_ACCOUNT_IDS:
         try:
+            rate = await account_rate(acct)
             rows = await _paged(f"act_{acct}/insights", {
                 "level": "ad", "limit": 500, "action_report_time": "conversion",
                 "fields": "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,actions,action_values",
@@ -1254,7 +1356,7 @@ async def hourly_ad_purchases(day: str) -> Optional[dict[tuple, dict]]:
             e = out.setdefault((str(r["ad_id"]), hour), {"n": 0.0, "value": 0.0,
                                                           **{k: str(r.get(k) or "") for k in CATALOG_KEYS}})
             e["n"] += n
-            e["value"] += purchases(r.get("action_values"))
+            e["value"] += _m(purchases(r.get("action_values")), rate)
     if old:
         # Meta's hourly reports cost its slow-down budget the most: a past day is kept, so
         # every deploy doesn't re-read the 30 days behind the 30-day view at once.

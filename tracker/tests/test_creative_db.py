@@ -403,6 +403,8 @@ def test_lifetime_ads_reads_video_views_thruplays_and_the_creation_day(meta, mon
     asked = []
 
     def graph(request: httpx.Request):
+        if request.url.path.endswith(f"/act_{ACCOUNT}"):             # the account's currency (cached an hour)
+            return httpx.Response(200, json={"name": "Core", "currency": "USD"})
         asked.append((request.method, request.url.path, dict(request.url.params)))
         if request.url.path.endswith("/insights"):
             return httpx.Response(200, json={"data": [{
@@ -464,6 +466,8 @@ def test_lifetime_ads_is_read_every_six_hours_at_most_and_kept_across_restarts(m
     calls = []
 
     def graph(request: httpx.Request):
+        if request.url.path.endswith(f"/act_{ACCOUNT}"):             # the account's currency (cached an hour)
+            return httpx.Response(200, json={"name": "Core", "currency": "USD"})
         calls.append(request.url.path)
         if request.url.path.endswith("/insights"):
             return httpx.Response(200, json={"data": [{"ad_id": "AD1", "ad_name": "A", "spend": "5", "impressions": "10"}]})

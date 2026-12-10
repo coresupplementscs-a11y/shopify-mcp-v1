@@ -2723,9 +2723,12 @@ async def api_account(request: Request) -> dict:
 # the same ending. Without this a new campaign's spend and ad rows sat in the Archive while its sales
 # counted under Organs.
 # Dec 6 2026 (Marwan): the loads funnel's PDP (Shopify 15557396955389, /products/spermfuel-loads) is the same SpermFuel+ on its own page; its sales are organs' too.
-LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline"), "campaign_from_id": "120251183489780610",
-                    "product_ids": ("15467646189821", "15557396955389"),
-                    "handles": ("bloodline-ancestral-fertility", "spermfuel-loads")}}
+# Dec 10 2026 (Marwan): QC1 was disabled; Core Supplements 2 (act_1329075789322021, ids ...0769) is the main account from the 9 Dec spermfuel campaign on. Untamed Hunter (15570965037309) is the new landing page's product.
+# campaign_from_id is one starting id or a tuple of them (one per ad account): a campaign counts for the line when its id has the same last 4 digits as a starting id and is >= it.
+LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline"),
+                    "campaign_from_id": ("120251183489780610", "120255346374090769"),
+                    "product_ids": ("15467646189821", "15557396955389", "15570965037309"),
+                    "handles": ("bloodline-ancestral-fertility", "spermfuel-loads", "untamed-hunter")}}
 REST_LINE = "archive"
 DEFAULT_LINE = "organs"
 
@@ -2740,9 +2743,11 @@ def _line_of_campaign(name: Any, campaign_id: Any = "") -> str:
     for k, v in LINES.items():
         if any(w in n for w in v["campaign"]):
             return k
-        start = str(v.get("campaign_from_id") or "")
-        if start and cid.isdigit() and cid[-4:] == start[-4:] and int(cid) >= int(start):
-            return k
+        starts = v.get("campaign_from_id") or ()
+        for start in ((starts,) if isinstance(starts, str) else starts):
+            start = str(start or "")
+            if start and cid.isdigit() and cid[-4:] == start[-4:] and int(cid) >= int(start):
+                return k
     return REST_LINE
 
 

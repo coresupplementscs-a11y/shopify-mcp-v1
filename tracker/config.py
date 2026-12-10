@@ -173,6 +173,9 @@ META_AD_ACCOUNT_IDS = [a.strip().removeprefix("act_") for a in _env("META_AD_ACC
 # tab only (hub._facts hands Core's tabs those sales as no-ad sales).
 MAIN_AD_ACCOUNT_ID = _env("MAIN_AD_ACCOUNT_ID", "1346451463714428").removeprefix("act_")
 ACCOUNT_TAB_ID = _env("ACCOUNT_TAB_ID", "1537379363921450").removeprefix("act_")
+# (Dec 10 2026) The currency of the store and of every Shopify number. Meta reports spend and its own
+# purchase values in each ad account's currency (Core Supplements 2 is CAD); meta_ads converts them to this.
+STORE_CURRENCY = (_env("STORE_CURRENCY", "USD") or "USD").strip().upper()
 ACCOUNT_TAB_NAME = _env("ACCOUNT_TAB_NAME", "leggings")
 if META_AD_ACCOUNT_IDS:
     if MAIN_AD_ACCOUNT_ID and MAIN_AD_ACCOUNT_ID not in META_AD_ACCOUNT_IDS:

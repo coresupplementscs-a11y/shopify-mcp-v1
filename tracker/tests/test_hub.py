@@ -891,6 +891,7 @@ def test_ad_insights_without_accounts_says_how_to_connect(graph, monkeypatch):
 
 def test_daily_spend_adds_up_every_account_per_day(graph, monkeypatch):
     monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123", "456"])
+    graph.accounts["456"] = {"name": "Leggings", "currency": "USD", "timezone_name": "America/New_York"}
     graph.daily = {"123": [{"date_start": "2026-09-25", "spend": "10.5"}, {"date_start": "2026-09-26", "spend": "20"}],
                    "456": [{"date_start": "2026-09-26", "spend": "5.25"}]}
     assert asyncio.run(meta_ads.daily_spend("2026-09-25", "2026-09-26")) == {"2026-09-25": 10.5, "2026-09-26": 25.25}
@@ -2019,6 +2020,7 @@ def test_meta_read_cache_drops_expired_entries():
 
 def test_daily_spend_with_an_unreadable_account_is_unknown_not_zero(graph, monkeypatch):
     monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123", "456"])
+    graph.accounts["456"] = {"name": "Leggings", "currency": "USD", "timezone_name": "America/New_York"}
     graph.daily = {"123": [{"date_start": "2026-09-26", "spend": "20"}]}
     graph.denied["456"] = (400, {"error": {"message": "User request limit reached", "code": 17}})
     assert asyncio.run(meta_ads.daily_spend("2026-09-20", "2026-09-26")) is None
@@ -2595,7 +2597,7 @@ def test_one_lines_products_count_as_one_product():
     rows = [row("A1", "C1", "Organs CBO", 100), row("A2", "C2", "Other CBO", 50)]
     learned = [fact(i, 49.99, [line(15467646189821, "SpermFuel+", 49.99)], campaign_id="C1") for i in range(4)] +               [fact(20 + i, 30.0, [line(111, "Something", 30)], campaign_id="C2") for i in range(3)]
     mapping, _ = hub.product_map(hub._campaigns(rows), learned, {})
-    assert mapping["C1"] == {"15467646189821", "15557396955389"}
+    assert mapping["C1"] == {"15467646189821", "15557396955389", "15570965037309"}
     assert mapping["C2"] == {"111"}
     adv = hub._advertising(rows, None, learned, [fact(50, 49.99, [line(15557396955389, "SpermFuel+", 49.99)])])
     assert adv["count"] == 1 and adv["revenue"] == 49.99
@@ -3892,11 +3894,15 @@ def test_a_past_days_hourly_report_is_kept_through_a_restart(monkeypatch):
     monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123"])
     calls = []
 
+    async def info(acct):
+        return {"currency": "USD"}
+
     async def paged(path, params, token):
         calls.append(path)
         return [{"ad_id": "A1", "ad_name": "6", "actions": [{"action_type": "offsite_conversion.fb_pixel_purchase", "value": "1"}],
                  "action_values": [{"action_type": "offsite_conversion.fb_pixel_purchase", "value": "69.95"}],
                  "hourly_stats_aggregated_by_advertiser_time_zone": "00:00:00 - 00:59:59"}]
+    monkeypatch.setattr(meta_ads, "account_info", info)
     monkeypatch.setattr(meta_ads, "_paged", paged)
     day = (dt.date.today() - dt.timedelta(days=5)).isoformat()
     first = asyncio.run(meta_ads.hourly_ad_purchases(day))
