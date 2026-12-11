@@ -347,6 +347,24 @@ def _disk() -> tuple[str, str]:
     return ("fail" if free < DISK_FAIL_FREE else "warn" if free < DISK_WARN_FREE else "ok"), note
 
 
+# Dec 10 2026: an Instagram-profile engagement ad isn't a sales link; it no longer turns the tracker red.
+# Ads whose link is a social profile or a chat (nobody can tag it, nobody buys there) and ads of a
+# campaign that doesn't aim at sales or visits are left out of the link checks. A row read before the
+# objective was kept has none: it still counts.
+OFF_SITE_HOSTS = ("instagram.com", "facebook.com", "fb.com", "m.me", "wa.me")
+SALES_OBJECTIVES = ("OUTCOME_SALES", "OUTCOME_TRAFFIC", "OUTCOME_LEADS", "CONVERSIONS", "LINK_CLICKS")
+
+
+def sells_here(row: dict) -> bool:
+    """False for an ad that isn't meant to sell on our site: its link is an Instagram or Facebook
+    page, Messenger or WhatsApp, or its campaign's objective isn't sales, traffic or leads."""
+    host = attribution._host(row.get("link"))
+    if any(host == h or host.endswith("." + h) for h in OFF_SITE_HOSTS):
+        return False
+    objective = str(row.get("objective") or "").upper()
+    return not objective or objective in SALES_OBJECTIVES
+
+
 def _ad_path(r: dict) -> str:
     return " \u203a ".join(x for x in (r.get("campaign_name"), r.get("adset_name"), r.get("ad_name")) if x)
 
@@ -372,7 +390,7 @@ async def _ad_links_check() -> Optional[dict]:
     err = meta_ads.links_error()
     if err:
         return _c("ad_links", name, "warn", f"The ads' links couldn't be read from Meta: {err}")
-    rows = [r for r in rows if r.get("live", True)]         # ads that can't deliver (paused campaign...) can't send a sale
+    rows = [r for r in rows if r.get("live", True) and sells_here(r)]    # ads that can't deliver (paused campaign...) can't send a sale
     left_out = [r for r in rows if r.get("placeholder")]
     rows = [r for r in rows if not r.get("placeholder")]
     unnamed = [r for r in rows if (r.get("link") or r.get("post")) and not r.get("names_ad")]
@@ -417,6 +435,8 @@ def landing_pages(rows: list[dict]) -> dict[str, int]:
     for r in rows:
         link = str(r.get("link") or "")
         if not r.get("live", True) or r.get("placeholder") or not link.lower().startswith(("http://", "https://")):
+            continue
+        if not sells_here(r):
             continue
         host = attribution.referrer_host(link)          # "" for the store itself
         if not host:

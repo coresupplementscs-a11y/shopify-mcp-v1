@@ -610,6 +610,27 @@ def recent_pixel_sends(event_name: str, client_id: str, since: float) -> list[di
     return rows
 
 
+def checkout_add_to_cart_sent(client_id: str, since: float) -> bool:
+    """Whether a checkout already stood in for this browser's add to cart since `since`
+    (tracking.stand_in: source 'checkout', event id atc_checkout_<token>)."""
+    with _lock:
+        row = _c().execute(
+            "SELECT 1 FROM events WHERE pixel_id=? AND created_at>=? AND event_name='AddToCart' "
+            "AND source='checkout' AND status='sent' AND client_id=? LIMIT 1",
+            (config.META_PIXEL_ID, since, str(client_id))).fetchone()
+    return row is not None
+
+
+def event_held_or_sent(event_name: str, event_id: str) -> bool:
+    """Whether the main dataset has this event sent or waiting to be (held or released)."""
+    with _lock:
+        row = _c().execute(
+            "SELECT 1 FROM events WHERE pixel_id=? AND event_name=? AND event_id=? "
+            "AND status IN ('sent','held','released') LIMIT 1",
+            (config.META_PIXEL_ID, event_name, event_id)).fetchone()
+    return row is not None
+
+
 def held_events(since: float, *, client_id: str = "", before: Optional[float] = None) -> list[dict]:
     """Storefront events held for the shopper's email (status 'held'), oldest
     first, payload decoded: one browser's, or every one older than `before`."""

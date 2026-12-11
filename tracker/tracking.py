@@ -1240,6 +1240,11 @@ async def send_pixel_event(event: dict, client_id: str = "") -> None:
     except Exception:                             # never a reason to lose a real event
         log.exception("hold check failed")
         hold = False
+    if event.get("event_name") == "InitiateCheckout":
+        try:                                      # the add to cart goes first, so Meta sees the steps in order
+            await send_stand_in_add_to_cart(event, client_id, hold)
+        except Exception:                         # never a reason to lose the checkout
+            log.exception("stand-in add to cart crashed")
     if hold:
         db.record_event(event["event_name"], event["event_id"], "pixel", "held", event, client_id=client_id)
         return
@@ -1250,6 +1255,79 @@ async def send_pixel_event(event: dict, client_id: str = "") -> None:
             pass                                  # recorded as failed; reported in /report
         except Exception:                         # never let a background send crash the loop
             log.exception("pixel event send to %s crashed", pixel["pixel_id"])
+
+
+# Dec 10 2026 (Marwan: "no ATC logging"): a landing page that links straight to checkout (untamed.getcoresupps.com) skips every store page, so no browser AddToCart fires; the checkout stands in for it.
+# A checkout started by a browser that sent Meta no add to cart in the last STAND_IN_WINDOW sends
+# one, first: event id atc_checkout_<checkout token> (a second webhook for the same checkout never
+# repeats it), the checkout's own user data, paid items and page, a second before the checkout.
+# Source "checkout" tells it apart from a browser's add to cart (source "pixel") in the hub.
+STAND_IN_WINDOW = 2 * 3600
+STAND_IN_SOURCE = "checkout"
+
+
+def add_to_cart_seen(client_id: str, now: Optional[float] = None) -> bool:
+    """Whether Meta already got (or holds) an add to cart from this browser, or from a checkout
+    standing in for it, in the stand-in window. Reads what is_repeat reads."""
+    if not client_id:
+        return False
+    now = now or time.time()
+    since = now - STAND_IN_WINDOW
+    if now - _claims.get((db.DB_PATH, "AddToCart", str(client_id)), 0.0) < STAND_IN_WINDOW:
+        return True                               # one this process just took, its send not on record yet
+    return bool(db.recent_pixel_sends("AddToCart", client_id, since)) or db.checkout_add_to_cart_sent(client_id, since)
+
+
+def stand_in_add_to_cart(checkout_event: dict, token: str) -> Optional[dict]:
+    """The AddToCart a checkout stands in for: the checkout's user data and paid items (its free
+    gifts are already left out), page and value, a second earlier. None for a checkout of gifts only."""
+    cd = checkout_event.get("custom_data") or {}
+    ids = _products(checkout_event)
+    if ids and ids <= gift_products():
+        return None
+    when = checkout_event.get("event_time")
+    event = {
+        "event_name": "AddToCart",
+        "event_time": int(when) - 1 if when else int(time.time()) - 1,
+        "event_id": f"atc_checkout_{token}",
+        "action_source": checkout_event.get("action_source") or "website",
+        "event_source_url": checkout_event.get("event_source_url"),
+        "user_data": dict(checkout_event.get("user_data") or {}),
+        "custom_data": {k: cd[k] for k in ("value", "currency", "content_type", "content_ids", "contents", "num_items")
+                        if k in cd},
+    }
+    return {k: v for k, v in event.items() if v is not None}
+
+
+async def send_stand_in_add_to_cart(checkout_event: dict, client_id: str, hold: bool = False) -> bool:
+    """Send (or, when the checkout itself is held for the shopper's email, hold) the add to cart
+    a checkout stands in for. False when the browser already had one, or it was already sent."""
+    if add_to_cart_seen(client_id):
+        return False
+    session = db.get_session(client_id) or {} if client_id else {}
+    token = _s(session.get("checkout_token"), 100) or _s(str(checkout_event.get("event_id") or "")[len("InitiateCheckout_"):], 100)
+    if not token:
+        return False
+    atc = stand_in_add_to_cart(checkout_event, token)
+    if not atc:
+        return False
+    if hold:
+        if db.event_held_or_sent("AddToCart", atc["event_id"]):
+            return False
+        db.record_event("AddToCart", atc["event_id"], "pixel", "held", atc, client_id=client_id)
+        return True
+    sent = False
+    for pixel in meta_capi.destinations():
+        if db.event_already_sent("AddToCart", atc["event_id"], pixel["pixel_id"]):
+            continue
+        try:
+            await meta_capi.send_event(atc, source=STAND_IN_SOURCE, attempts=2, pixel=pixel, client_id=client_id)
+            sent = True
+        except meta_capi.MetaError:
+            pass                                  # recorded as failed; the checkout goes out regardless
+        except Exception:
+            log.exception("stand-in add to cart send to %s crashed", pixel["pixel_id"])
+    return sent
 
 
 # A storefront event whose send timed out (Oct 23 2026: one shopper's add to cart, checkout

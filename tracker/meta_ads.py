@@ -1089,12 +1089,12 @@ NAMING_TAGS = ("{{ad.id}}", "{{ad.name}}")
 # campaigns that are off).
 LINK_STATUSES = ("ACTIVE", "PENDING_REVIEW", "IN_PROCESS", "WITH_ISSUES")
 LINK_FIELDS = ("id,name,effective_status,issues_info,adset{id,name,effective_status},"
-               "campaign{id,name,effective_status},creative{url_tags,object_story_spec,asset_feed_spec,effective_object_story_id}")
+               "campaign{id,name,effective_status,objective},creative{url_tags,object_story_spec,asset_feed_spec,effective_object_story_id}")
 # Without object_story_spec: Meta refuses it for some Advantage+ creative ads ("For a Degrees of
 # freedom enabled ad, the first value of Asset Feed Spec field should match...") and fails the
 # whole page of ads with it (B12 and B13, Oct 16 2026).
 LINK_FIELDS_SPLIT = ("id,name,effective_status,issues_info,adset{id,name,effective_status},"
-                     "campaign{id,name,effective_status},creative{id,url_tags,asset_feed_spec,effective_object_story_id}")
+                     "campaign{id,name,effective_status,objective},creative{id,url_tags,asset_feed_spec,effective_object_story_id}")
 LINK_KEYS = ("ad_name", "adset_id", "adset_name", "campaign_id", "campaign_name", "link")
 HOURLY_TTL = 600
 
@@ -1153,6 +1153,7 @@ def _link_row(a: dict) -> dict:
             "adset_name": str((a.get("adset") or {}).get("name") or "").strip()[:300],
             "campaign_id": str((a.get("campaign") or {}).get("id") or ""),
             "campaign_name": str((a.get("campaign") or {}).get("name") or "").strip()[:300],
+            "objective": str((a.get("campaign") or {}).get("objective") or "").upper()[:40],
             "status": str(a.get("effective_status") or ""), "link": link,
             # Can deliver: its own status is live and its ad set and campaign are on (Oct 25 2026: a
             # rejected ad in a paused campaign was flagged as a live ad without URL parameters).

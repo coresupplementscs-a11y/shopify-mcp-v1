@@ -222,12 +222,12 @@ def test_full_flow_pixel_to_purchase(client, meta):
     assert r.status_code == 204
     run_pending(client)
     names = [e["event_name"] for e in meta.events]
-    assert names == ["PageView", "ViewContent", "InitiateCheckout"]
+    assert names == ["PageView", "ViewContent", "AddToCart", "InitiateCheckout"]     # Dec 10 2026: the checkout stands in for the add to cart no browser sent
     page = meta.events[0]
     assert page["user_data"]["client_ip_address"] == "198.51.100.7"
     assert page["user_data"]["client_user_agent"] == "Mozilla/5.0 Test"
     assert meta.events[1]["custom_data"]["content_ids"] == ["111"]
-    assert meta.events[2]["user_data"]["em"] == [sha("jane.doe@example.com")]
+    assert meta.events[3]["user_data"]["em"] == [sha("jane.doe@example.com")]
 
     # The order arrives by webhook and is matched to the browser via checkout token.
     assert signed_webhook(client, order(created_at=iso(5), processed_at=iso(5))).status_code == 200

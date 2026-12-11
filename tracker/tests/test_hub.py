@@ -1443,8 +1443,9 @@ def test_ad_visit_is_remembered_and_the_sale_credited_to_it(client, sends, shop,
     assert json.loads(s["ad_params"]) == AD_PARAMS and s["ad_seen_at"] == seen
     sends()
     rows = [tuple(r) for r in db._c().execute("SELECT event_name, client_id, source FROM events ORDER BY id")]
+    # Dec 10 2026: this browser sent no add to cart, so its checkout stands in for one (source "checkout").
     assert rows == [("PageView", "browser-1", "pixel"), ("ViewContent", "browser-1", "pixel"),
-                    ("InitiateCheckout", "browser-1", "pixel")]
+                    ("AddToCart", "browser-1", "checkout"), ("InitiateCheckout", "browser-1", "pixel")]
 
     # The order arrives: its Purchase is credited to the ad this browser came from,
     # not to whatever Shopify's landing page says. That page is the buyer's first

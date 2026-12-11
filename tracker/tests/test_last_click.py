@@ -2278,6 +2278,58 @@ def test_a_checkout_start_leaves_the_free_gifts_out(monkeypatch):
     assert cd["content_ids"] == ["SF"] and cd["num_items"] == 3 and cd["value"] == 48.95
 
 
+# --- Dec 10 2026: a landing page straight to checkout sends no browser add to cart -----------------
+
+def _checkout_start(n, cid, token, event_time=None):
+    return {"event_name": "InitiateCheckout", "event_id": f"InitiateCheckout_{n}",
+            "event_time": event_time or int(time.time()), "action_source": "website",
+            "event_source_url": "https://getcoresupps.com/checkouts/cn/" + token,
+            "user_data": {"fbp": "fb.1.10.77", "client_ip_address": "203.0.113.7"},
+            "custom_data": {"value": 48.95, "currency": "USD", "content_type": "product", "num_items": 3,
+                            "content_ids": ["SF", "G1"],
+                            "contents": [{"id": "SF", "quantity": 3, "item_price": 16.34},
+                                         {"id": "G1", "quantity": 1, "item_price": 159.0}]}}
+
+
+def test_a_checkout_with_no_browser_add_to_cart_sends_one_first(meta, monkeypatch):
+    monkeypatch.setattr(tracking, "gift_products", lambda now=None: frozenset({"G1"}))
+    db.upsert_session("lp-1", fbp="fb.1.10.77", checkout_token="tokLP1")
+    ic = _checkout_start("lp1", "lp-1", "tokLP1")
+    asyncio.run(tracking.send_pixel_event(ic, "lp-1"))
+    order = [(e["event_name"], e["event_id"]) for _, batch in meta.sent for e in batch]
+    assert order == [("AddToCart", "atc_checkout_tokLP1"), ("InitiateCheckout", "InitiateCheckout_lp1")]
+    atc = meta.events("AddToCart")[0]
+    assert atc["event_time"] == ic["event_time"] - 1 and atc["event_source_url"] == ic["event_source_url"]
+    assert atc["user_data"] == ic["user_data"] and atc["action_source"] == "website"
+    # The free gift is left out of the items and the value is what the checkout charges, never the gift's list price.
+    assert atc["custom_data"]["content_ids"] == ["SF"] and atc["custom_data"]["num_items"] == 3
+    assert atc["custom_data"]["value"] == 48.95 and atc["custom_data"]["currency"] == "USD"
+    # Kept apart from a browser's add to cart for the hub.
+    row = [e for e in db.recent_events(20, event_name="AddToCart")]
+    assert [(r["source"], r["status"], r["client_id"]) for r in row] == [("checkout", "sent", "lp-1")]
+
+
+def test_a_checkout_after_a_browser_add_to_cart_sends_no_extra_one(meta):
+    db.upsert_session("lp-2", fbp="fb.1.10.78", checkout_token="tokLP2")
+    atc = {"event_name": "AddToCart", "event_id": "AddToCart_br1", "event_time": int(time.time()) - 600,
+           "action_source": "website", "user_data": {"fbp": "fb.1.10.78"}, "custom_data": {"content_ids": ["SF"]}}
+    asyncio.run(tracking.send_pixel_event(atc, "lp-2"))                       # from the browser
+    db._c().execute("UPDATE events SET created_at=? WHERE event_id='AddToCart_br1'", (time.time() - 600,))   # ten minutes ago
+    tracking._claims.clear()                                                  # a later request: the claim in memory is gone
+    asyncio.run(tracking.send_pixel_event(_checkout_start("lp2", "lp-2", "tokLP2"), "lp-2"))
+    assert [e["event_id"] for e in meta.events("AddToCart")] == ["AddToCart_br1"]
+    assert [e["event_id"] for e in meta.events("InitiateCheckout")] == ["InitiateCheckout_lp2"]
+
+
+def test_the_same_checkout_twice_stands_in_for_the_add_to_cart_once(meta, monkeypatch):
+    monkeypatch.setattr(tracking, "REPEAT_WINDOW", -1)                        # so the second checkout_started is not a repeat itself
+    db.upsert_session("lp-3", fbp="fb.1.10.79", checkout_token="tokLP3")
+    for n in ("lp3a", "lp3b"):
+        asyncio.run(tracking.send_pixel_event(_checkout_start(n, "lp-3", "tokLP3"), "lp-3"))
+    assert [e["event_id"] for e in meta.events("InitiateCheckout")] == ["InitiateCheckout_lp3a", "InitiateCheckout_lp3b"]
+    assert [e["event_id"] for e in meta.events("AddToCart")] == ["atc_checkout_tokLP3"]
+
+
 def test_the_claude_desktop_browser_is_ours_and_never_reaches_meta():
     import database
     ours = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/3.6556.2 "
@@ -2319,6 +2371,69 @@ def test_an_existing_post_ad_with_no_url_tags_is_flagged_by_the_link_check(monke
     monkeypatch.setattr(meta_ads, "ad_links", links)
     got = asyncio.run(watchdog._ad_links_check())
     assert got["status"] == "fail" and "New Sales Ad - Copy 3" in got["detail"]
+
+
+# --- Dec 10 2026: an Instagram-profile engagement ad isn't a sales link ---------------------------
+
+def _link_ad(ad_id, link, objective, tags="utm_content={{ad.name}}&ad_id={{ad.id}}"):
+    import meta_ads
+    return meta_ads._link_row({
+        "id": ad_id, "name": f"ad {ad_id}", "effective_status": "ACTIVE",
+        "adset": {"id": "8", "name": "set", "effective_status": "ACTIVE"},
+        "campaign": {"id": "7", "name": "campaign", "effective_status": "ACTIVE", "objective": objective},
+        "creative": {"url_tags": tags, "object_story_spec": {"link_data": {"link": link}}}})
+
+
+def test_an_engagement_ad_to_an_instagram_profile_turns_neither_link_check_red(monkeypatch):
+    import meta_ads, watchdog
+    engagement = _link_ad("E1", "http://instagram.com/getcoresupps", "OUTCOME_ENGAGEMENT", tags="")
+    assert engagement["objective"] == "OUTCOME_ENGAGEMENT" and engagement["names_ad"] is False
+    monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123"])
+    monkeypatch.setattr(config, "META_PIXEL_ID", "1298114545063437")
+    monkeypatch.setattr(meta_ads, "links_error", lambda: "")
+
+    async def links():
+        return [engagement]
+    monkeypatch.setattr(meta_ads, "ad_links", links)
+    monkeypatch.setattr(meta_ads, "cached_links", lambda: [engagement])
+    watchdog._landing_seen.clear()
+    assert asyncio.run(watchdog._ad_links_check())["status"] == "ok"
+    assert asyncio.run(watchdog._landing_pages_check(time.time()))["status"] == "ok"
+    # Each half of the rule stands alone: a profile link on a sales campaign, and a store-bound link on an engagement one.
+    for row in (_link_ad("E2", "https://www.facebook.com/getcoresupps", "OUTCOME_SALES", tags=""),
+                _link_ad("E3", "https://wa.me/15551234567", "OUTCOME_TRAFFIC", tags=""),
+                _link_ad("E4", "https://m.me/getcoresupps", "OUTCOME_LEADS", tags=""),
+                _link_ad("E5", "https://getrenewall.com/", "OUTCOME_AWARENESS", tags=""),
+                _link_ad("E6", "https://getrenewall.com/", "POST_ENGAGEMENT", tags="")):
+        assert not watchdog.sells_here(row), row["ad_id"]
+    for objective in ("OUTCOME_SALES", "OUTCOME_TRAFFIC", "OUTCOME_LEADS", "CONVERSIONS", "LINK_CLICKS", ""):
+        assert watchdog.sells_here(_link_ad("S", "https://getrenewall.com/", objective))
+
+
+def test_a_sales_ad_still_fails_the_link_checks_beside_an_engagement_one(monkeypatch):
+    import meta_ads, watchdog
+    engagement = _link_ad("E1", "http://instagram.com/getcoresupps", "OUTCOME_ENGAGEMENT", tags="")
+    off_site = _link_ad("S1", "https://getrenewall.com/", "OUTCOME_SALES")                 # not one of our pages
+    unnamed = _link_ad("S2", "https://getcoresupps.com/products/spermfuel", "OUTCOME_SALES", tags="")   # no ad_id tags
+    rows = [engagement, off_site, unnamed]
+    monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123"])
+    monkeypatch.setattr(config, "META_PIXEL_ID", "1298114545063437")
+    monkeypatch.setattr(meta_ads, "links_error", lambda: "")
+
+    async def links():
+        return rows
+    monkeypatch.setattr(meta_ads, "ad_links", links)
+    monkeypatch.setattr(meta_ads, "cached_links", lambda: rows)
+    watchdog._landing_seen.clear()
+
+    async def bare(url):
+        return "<h1>no tracking</h1>"
+    monkeypatch.setattr(watchdog, "_fetch_page", bare)
+    landing = asyncio.run(watchdog._landing_pages_check(time.time()))
+    assert landing["status"] == "fail" and "getrenewall.com" in landing["detail"] and "instagram.com" not in landing["detail"]
+    named = asyncio.run(watchdog._ad_links_check())
+    assert named["status"] == "fail" and "ad S2" in named["detail"] and "ad E1" not in named["detail"]
+    assert "1 live ad without URL parameters" in named["detail"]
 
 
 # --- email sales read as Google (#c4981, 20 Nov 2026) --------------------------------------
