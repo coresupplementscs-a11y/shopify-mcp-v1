@@ -807,10 +807,15 @@ def _own_host(host: str) -> bool:
 
 def landing_host(host: Any) -> bool:
     """One of our own landing pages: a Netlify site, or a subdomain of the store. Nov 14 2026: the
-    presale page moved to spermfuel.getcoresupps.com (the netlify.app addresses still serve it)."""
+    presale page moved to spermfuel.getcoresupps.com (the netlify.app addresses still serve it).
+    Dec 13 2026: Men's Health Monitor listicles live on menshealthmonitor.com (Cloudflare Pages, *.pages.dev)."""
     host = str(host or "").lower().removeprefix("www.")
     store = _host(config.STORE_URL)
-    return host.endswith(".netlify.app") or (bool(store) and host.endswith("." + store) and not _own_host(host))
+    if host.endswith(".netlify.app") or host.endswith(".pages.dev"):
+        return True
+    if any(host == d or host.endswith("." + d) for d in config.EXTRA_LANDING_DOMAINS):
+        return True
+    return bool(store) and host.endswith("." + store) and not _own_host(host)
 
 
 # The in-app browsers of Meta's apps (Facebook on Android and iOS, Instagram).

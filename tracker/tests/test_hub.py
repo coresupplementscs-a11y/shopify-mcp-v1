@@ -4129,6 +4129,12 @@ def test_a_no_ad_sale_gets_the_ad_that_clearly_led_its_hour_in_its_country():
         assert attribution.landing_host(f"spermfuel.{store}") and not attribution.landing_host(store)
         assert not attribution.landing_host("www." + store)
     assert not attribution.landing_host("evoliastore.com") and attribution.landing_host("spermfuel.netlify.app")
+    # Dec 13 2026: the Men's Health Monitor listicles (Cloudflare Pages) are ours; look-alikes are not.
+    for h in ("menshealthmonitor.com", "www.menshealthmonitor.com", "menshealthmonitor.pages.dev", "l1.untamed-rip.pages.dev",
+              "l2.untamed-rip.pages.dev", "x.menshealthmonitor.com"):
+        assert attribution.landing_host(h), h
+    for h in ("getrenewall.com", "pages.dev.evil.com", "notmenshealthmonitor.com", "menshealthmonitor.com.evil.com", "pages.dev", ""):
+        assert not attribution.landing_host(h), h
     assert hub._best_match_channel("Google") and not hub._best_match_channel("Email or SMS")
     assert not hub._best_match_channel("Shop app ads")
 

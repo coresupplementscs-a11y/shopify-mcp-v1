@@ -89,6 +89,9 @@ SHOPIFY_WEBHOOK_SECRET = _env("SHOPIFY_WEBHOOK_SECRET") or SHOPIFY_CLIENT_SECRET
 SHOPIFY_API_VERSION    = _env("SHOPIFY_API_VERSION", "2024-10")
 # Public storefront URL used as event_source_url, e.g. https://getcoresupps.com
 STORE_URL              = _env("STORE_URL").rstrip("/")
+# Extra domains that host our own landing pages (comma separated; a host equal to one, or a subdomain of it,
+# counts as ours). Dec 13 2026: the Men's Health Monitor listicles (Cloudflare Pages).
+EXTRA_LANDING_DOMAINS  = sorted(_set("EXTRA_LANDING_DOMAINS", "menshealthmonitor.com"))
 
 # --- Server -----------------------------------------------------------------
 PORT             = _int("PORT", 8000)
