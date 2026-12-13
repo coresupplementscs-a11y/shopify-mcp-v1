@@ -621,6 +621,20 @@ def checkout_add_to_cart_sent(client_id: str, since: float) -> bool:
     return row is not None
 
 
+def landing_add_to_cart_sent(browser_ids: list[str], since: float) -> bool:
+    """Whether a landing page (POST /lp, source 'landing') already sent Meta an add to cart for any of
+    these browser ids since `since`. The page's events are stored under its own _fbp."""
+    ids = list(dict.fromkeys(str(b) for b in browser_ids if b))[:10]
+    if not ids:
+        return False
+    with _lock:
+        row = _c().execute(
+            "SELECT 1 FROM events WHERE pixel_id=? AND created_at>=? AND event_name='AddToCart' "
+            f"AND source='landing' AND status='sent' AND client_id IN ({','.join('?' * len(ids))}) LIMIT 1",
+            (config.META_PIXEL_ID, since, *ids)).fetchone()
+    return row is not None
+
+
 def event_held_or_sent(event_name: str, event_id: str) -> bool:
     """Whether the main dataset has this event sent or waiting to be (held or released)."""
     with _lock:

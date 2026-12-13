@@ -1278,6 +1278,17 @@ def add_to_cart_seen(client_id: str, now: Optional[float] = None) -> bool:
     return bool(db.recent_pixel_sends("AddToCart", client_id, since)) or db.checkout_add_to_cart_sent(client_id, since)
 
 
+def page_add_to_cart_seen(checkout_event: dict, client_id: str, session: Optional[dict] = None,
+                          now: Optional[float] = None) -> bool:
+    """Whether the landing page itself already sent Meta an add to cart for this shopper in the stand-in
+    window (POST /lp, source "landing"). The page stores it under its own _fbp; the storefront shares that
+    cookie across *.getcoresupps.com, so the checkout's fbp is the join. The session's fbp, the page's
+    core_fbp link tag (landing_fbp) and the checkout's own user data all count."""
+    session = session or {}
+    ids = [(checkout_event.get("user_data") or {}).get("fbp"), session.get("fbp"), session.get("landing_fbp"), client_id]
+    return db.landing_add_to_cart_sent([i for i in ids if i], (now or time.time()) - STAND_IN_WINDOW)
+
+
 def stand_in_add_to_cart(checkout_event: dict, token: str) -> Optional[dict]:
     """The AddToCart a checkout stands in for: the checkout's user data and paid items (its free
     gifts are already left out), page and value, a second earlier. None for a checkout of gifts only."""
@@ -1305,6 +1316,9 @@ async def send_stand_in_add_to_cart(checkout_event: dict, client_id: str, hold: 
     if add_to_cart_seen(client_id):
         return False
     session = db.get_session(client_id) or {} if client_id else {}
+    # Dec 12 2026: the Untamed page now sends AddToCart on the buy tap; the checkout stand-in only fills in when the page didn't.
+    if page_add_to_cart_seen(checkout_event, client_id, session):
+        return False
     token = _s(session.get("checkout_token"), 100) or _s(str(checkout_event.get("event_id") or "")[len("InitiateCheckout_"):], 100)
     if not token:
         return False

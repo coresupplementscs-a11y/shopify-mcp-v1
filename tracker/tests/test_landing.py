@@ -139,3 +139,101 @@ def test_crawlers_reading_a_listicle_send_meta_nothing(client, meta):
     post(client)                                                   # a person on a phone still goes
     run_pending(client)
     assert len(meta.events) == 1
+
+
+# --- Dec 12 2026: the Untamed page sends AddToCart on the buy tap -----------------------------------
+
+UNTAMED = "https://untamed.getcoresupps.com/?utm_source=facebook&ad_id=A9&fbclid=IwAR" + "z" * 60
+CART = {"value": 58.95, "currency": "USD", "content_type": "product", "content_ids": ["15570965037309"],
+        "contents": [{"id": "15570965037309", "quantity": 3, "item_price": 19.65}], "num_items": 3}
+
+
+def test_the_buy_tap_add_to_cart_reaches_core_club_with_its_value_and_items(client, meta):
+    assert post(client, name="AddToCart", id="AddToCart_tap1", url=UNTAMED, fbp="fb.1.10.55", **CART).status_code == 204
+    run_pending(client)
+    assert [p for p, _, _ in meta.calls] == ["1298114545063437"]
+    ev = meta.events[0]
+    assert ev["event_name"] == "AddToCart" and ev["event_id"] == "AddToCart_tap1" and ev["event_source_url"] == UNTAMED
+    assert ev["custom_data"]["value"] == 58.95 and ev["custom_data"]["currency"] == "USD"
+    assert ev["custom_data"]["content_type"] == "product" and ev["custom_data"]["content_ids"] == ["15570965037309"]
+    assert ev["custom_data"]["contents"] == [{"id": "15570965037309", "quantity": 3, "item_price": 19.65}]
+    assert ev["custom_data"]["num_items"] == 3
+    assert ev["user_data"]["fbp"] == "fb.1.10.55"
+    import db
+    row = [dict(r) for r in db._c().execute("SELECT source, status, client_id FROM events WHERE event_name='AddToCart'")]
+    assert row == [{"source": "landing", "status": "sent", "client_id": "fb.1.10.55"}]
+
+
+def test_a_cart_event_keeps_only_checked_money_and_items():
+    junk = {"value": "58.95", "currency": "dollars", "content_type": "health", "content_ids": ["ok1", "bad id!", {"x": 1}, True],
+            "contents": [{"id": "ok1", "quantity": 2.5}, {"id": "ok1", "quantity": 0}, "x", {"id": "ok2", "quantity": 2}],
+            "num_items": 10 ** 6, "content_name": "Untamed Hunter", "quiz_answer": "low drive", "email": "a@b.co"}
+    ev = landing.build_event({"name": "AddToCart", "id": "a1", "url": UNTAMED, "fbp": "fb.1.1.1", **junk}, "1.2.3.4", "ua")
+    assert ev["custom_data"] == {"content_name": "Untamed Hunter", "content_ids": ["ok1"],
+                                 "contents": [{"id": "ok2", "quantity": 2}]}
+    assert "low drive" not in json.dumps(ev) and "a@b.co" not in json.dumps(ev)
+    # a value with no valid currency is dropped, and other events never carry cart fields
+    ev = landing.build_event({"name": "AddToCart", "id": "a2", "url": UNTAMED, "value": 5, "currency": "US"}, "", "")
+    assert "custom_data" not in ev
+    ev = landing.build_event({"name": "ReportRead", "id": "a3", "url": UNTAMED, **CART}, "", "")
+    assert "custom_data" not in ev
+
+
+def _checkout(token, fbp, event_time=None):
+    return {"event_name": "InitiateCheckout", "event_id": f"InitiateCheckout_{token}",
+            "event_time": event_time or int(time.time()), "action_source": "website",
+            "event_source_url": "https://getcoresupps.com/checkouts/cn/" + token,
+            "user_data": {"fbp": fbp, "client_ip_address": "203.0.113.7"},
+            "custom_data": {"value": 58.95, "currency": "USD", "content_type": "product", "num_items": 3,
+                            "content_ids": ["15570965037309"],
+                            "contents": [{"id": "15570965037309", "quantity": 3, "item_price": 19.65}]}}
+
+
+def test_a_page_add_to_cart_means_the_checkout_stands_in_for_nothing(client, meta):
+    import asyncio
+    import db
+    import tracking
+    fbp = "fb.1.1794000000000.1234567890"
+    assert post(client, name="AddToCart", id="AddToCart_tap2", url=UNTAMED, fbp=fbp, **CART).status_code == 204
+    run_pending(client)
+    db._c().execute("UPDATE events SET created_at=? WHERE event_id='AddToCart_tap2'", (time.time() - 300,))   # five minutes ago
+    db.upsert_session("sf-2", fbp=fbp, checkout_token="tokP2")
+    tracking._claims.clear()
+    asyncio.run(tracking.send_pixel_event(_checkout("tokP2", fbp), "sf-2"))
+    assert [e["event_id"] for e in meta.events if e["event_name"] == "AddToCart"] == ["AddToCart_tap2"]
+    assert [e["event_id"] for e in meta.events if e["event_name"] == "InitiateCheckout"] == ["InitiateCheckout_tokP2"]
+    assert db._c().execute("SELECT COUNT(*) FROM events WHERE source='checkout'").fetchone()[0] == 0
+
+
+def test_the_page_add_to_cart_is_found_by_the_link_tag_when_the_cookies_differ(client, meta):
+    import asyncio
+    import db
+    import tracking
+    page_fbp = "fb.1.1794000000000.1111111111"
+    assert post(client, name="AddToCart", id="AddToCart_tap3", url=UNTAMED, fbp=page_fbp, **CART).status_code == 204
+    run_pending(client)
+    db.upsert_session("sf-3", fbp="fb.1.1794000099999.9999999999", landing_fbp=page_fbp, checkout_token="tokP3")
+    tracking._claims.clear()
+    asyncio.run(tracking.send_pixel_event(_checkout("tokP3", "fb.1.1794000099999.9999999999"), "sf-3"))
+    assert [e["event_id"] for e in meta.events if e["event_name"] == "AddToCart"] == ["AddToCart_tap3"]
+
+
+def test_no_page_add_to_cart_means_the_checkout_still_stands_in(client, meta):
+    import asyncio
+    import db
+    import tracking
+    fbp = "fb.1.1794000000000.2222222222"
+    # A page add to cart older than the window, another browser's, a failed one, and a page view: none count.
+    post(client, name="AddToCart", id="AddToCart_old", url=UNTAMED, fbp=fbp, **CART)
+    post(client, name="AddToCart", id="AddToCart_other", url=UNTAMED, fbp="fb.1.1794000000000.5555555555", **CART)
+    post(client, name="AddToCart", id="AddToCart_failed", url=UNTAMED, fbp=fbp, **CART)
+    post(client, name="PageView", id="PageView_x", url=UNTAMED, fbp=fbp)
+    run_pending(client)
+    db._c().execute("UPDATE events SET created_at=? WHERE event_id='AddToCart_old'", (time.time() - 3 * 3600,))
+    db._c().execute("UPDATE events SET status='failed' WHERE event_id='AddToCart_failed'")
+    db.upsert_session("sf-4", fbp=fbp, checkout_token="tokP4")
+    tracking._claims.clear()
+    asyncio.run(tracking.send_pixel_event(_checkout("tokP4", fbp), "sf-4"))
+    ids = [e["event_id"] for e in meta.events if e["event_name"] == "AddToCart"]
+    assert "atc_checkout_tokP4" in ids
+    assert db._c().execute("SELECT COUNT(*) FROM events WHERE source='checkout' AND status='sent'").fetchone()[0] == 1

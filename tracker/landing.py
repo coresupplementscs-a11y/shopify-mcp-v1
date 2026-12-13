@@ -24,11 +24,20 @@ import meta_capi
 # Nov 14 2026: PageView too. The pages' browser PageView is what Meta counts as a landing page view;
 # ad blockers and iPhone settings dropped about 1 in 5, so the page now sends a server copy with the
 # same event id (Meta merges the pair).
-EVENTS = {"PageView", "ListicleView", "QuizView", "QuizStart", "ReportRead", "AdvertorialClickout", "QuizComplete"}
+# Dec 12 2026: AddToCart too. The Untamed page links straight to checkout, so its buy tap is the only add to cart
+# there is; the page sends it with the bundle's value and items (see _cart_data), and the checkout's stand-in
+# (tracking.send_stand_in_add_to_cart) skips a browser whose page already sent one.
+EVENTS = {"PageView", "ListicleView", "QuizView", "QuizStart", "ReportRead", "AdvertorialClickout", "QuizComplete",
+          "AddToCart"}
 NO_CUSTOM = {"QuizComplete"}                  # its labels were health results: nothing rides along
 TEST_PAGE = re.compile(r"[?&](jump|noredirect)=")
 LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "[::1]", "::1"}
 MAX_AGE = 7 * 86400                           # Meta refuses website events older than 7 days
+CART_EVENTS = {"AddToCart"}                   # these carry the bundle's money and items
+CART_CONTENT_TYPES = {"product", "product_group"}
+CART_MAX_ITEMS = 20                           # lines in content_ids / contents
+CART_ID = re.compile(r"[A-Za-z0-9_\-]{1,40}")
+CART_CURRENCY = re.compile(r"[A-Za-z]{3}")
 
 
 def _s(v: Any, limit: int) -> str:
@@ -42,6 +51,50 @@ def test_copy(url: str) -> bool:
     except ValueError:
         return True
     return host in LOCAL_HOSTS or host.endswith(".localhost") or bool(TEST_PAGE.search(url))
+
+
+def _num(v: Any, hi: float) -> Optional[float]:
+    """A finite number above 0 and at most `hi`; never a bool or a string."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v) if 0 < v <= hi and v == v else None
+
+
+def _cart_data(p: dict) -> dict:
+    """The money and items of a cart event, each field checked and capped; whatever fails is left out.
+    Only these six fields ride along (never free text), so nothing about the visitor's health can."""
+    out: dict[str, Any] = {}
+    value, currency = _num(p.get("value"), 100000), _s(p.get("currency"), 3)
+    if value is not None and CART_CURRENCY.fullmatch(currency):       # Meta wants a value with its currency
+        out["value"], out["currency"] = round(value, 2), currency.upper()
+    if _s(p.get("content_type"), 20) in CART_CONTENT_TYPES:
+        out["content_type"] = _s(p["content_type"], 20)
+    ids = p.get("content_ids")
+    if isinstance(ids, list):
+        ids = [_s(i, 40) for i in ids[:CART_MAX_ITEMS] if isinstance(i, (str, int)) and not isinstance(i, bool)]
+        ids = [i for i in ids if CART_ID.fullmatch(i)]
+        if ids:
+            out["content_ids"] = ids
+    lines = p.get("contents")
+    if isinstance(lines, list):
+        contents = []
+        for c in lines[:CART_MAX_ITEMS]:
+            if not isinstance(c, dict):
+                continue
+            cid, qty = _s(c.get("id"), 40), _num(c.get("quantity"), 1000)
+            if not CART_ID.fullmatch(cid) or qty is None or qty != int(qty):
+                continue
+            line: dict[str, Any] = {"id": cid, "quantity": int(qty)}
+            price = _num(c.get("item_price"), 100000)
+            if price is not None:
+                line["item_price"] = round(price, 2)
+            contents.append(line)
+        if contents:
+            out["contents"] = contents
+    n = _num(p.get("num_items"), 1000)
+    if n is not None and n == int(n):
+        out["num_items"] = int(n)
+    return out
 
 
 def _fbc(p: dict, url: str, now: float) -> str:
@@ -97,6 +150,8 @@ def build_event(p: dict, ip: str, user_agent: str, now: Optional[float] = None) 
                 custom["percent"] = pct
         except (TypeError, ValueError):
             pass
+        if name in CART_EVENTS:
+            custom.update(_cart_data(p))
         if custom:
             event["custom_data"] = custom
     return event
