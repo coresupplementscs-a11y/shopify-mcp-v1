@@ -546,6 +546,7 @@ def test_the_quizs_mark_survives_the_listicle_into_the_sale(client, meta):
     assert attribution.landing_kind(rec["lp"]) == "listicle" and attribution.quiz_assist(rec)
     # Straight from the quiz to the store: lp=quiz, a quiz funnel sale and no assist.
     assert attribution.landing_kind("quiz") == "quiz" and not attribution.quiz_assist({"lp": "quiz", "via": "quiz"})
+    assert attribution.landing_kind("untamed-quiz") == "quiz" and attribution.landing_kind("uh-10-reasons-bull") == "listicle"
     assert attribution.landing_kind("") == "" and attribution.landing_kind("", True) == "listicle"
 
 

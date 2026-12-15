@@ -414,7 +414,7 @@ QUIZ = "quiz"
 def landing_kind(lp: Any, ids_stripped: Any = False) -> str:
     """Where an ad click landed before the store: 'quiz', 'listicle' or '' (the product page)."""
     lp = _low(lp)
-    if lp.startswith(QUIZ):
+    if QUIZ in lp:                                  # 'quiz', and a named one such as 'untamed-quiz' (Dec 15 2026)
         return QUIZ
     return LISTICLE if lp or ids_stripped else ""
 
