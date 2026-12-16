@@ -3662,13 +3662,14 @@ def test_meta_pick_moves_only_the_sales_meta_put_on_another_ad():
 
 
 def test_meta_pick_gets_the_sale_and_the_clicked_ad_a_last_link_click():
+    # 15 Dec 2026: only a sale the store has no real click for carries a pick, so the clicked ad here is a best guess.
     base = {"campaign_id": "C2", "campaign_name": "sperm 2"}
     rows = [{**base, "adset_id": "NB9B", "adset_name": "NB9-b", "ad_id": "COPY4", "ad_name": "New Sales Ad - Copy 4", "spend": 30.0},
             {**base, "adset_id": "TOP", "adset_name": "top", "ad_id": "COPY2", "ad_name": "New Sales Ad - Copy 2", "spend": 50.0,
              "meta_purchases": 1.0}]
     pick = {"ad_id": "COPY2", "ad_name": "New Sales Ad - Copy 2", "adset_id": "TOP", "adset_name": "top",
             "campaign_id": "C2", "campaign_name": "sperm 2"}
-    sale = {**_sale(4172, 61.68, ad_id="COPY4", ad_name="New Sales Ad - Copy 4", adset_name="NB9-b",
+    sale = {**_sale(4172, 61.68, ad_id="COPY4", ad_name="New Sales Ad - Copy 4", adset_name="NB9-b", source="best_guess",
                     assists=[{"ad_id": "COPY4", "ad_name": "New Sales Ad - Copy 4"}]),
             "ts": 1_791_700_000, "meta_pick": pick}
     agreed = {**_sale(4171, 35.0, ad_id="COPY2", ad_name="New Sales Ad - Copy 2"), "ts": 1_791_690_000}
@@ -4857,3 +4858,151 @@ def test_the_repair_removes_wrong_best_matches_and_leaves_real_clicks_and_meta_c
     # A browser re-decision can't wipe the label.
     assert db.keep_assigned_credit(r1, {"meta": False, "channel": "Direct"})["channel"] == "Shopify"
     assert db.relabel_no_ad("3004", "no ad") is False and db.relabel_no_ad("3005", "no ad") is False
+
+
+# --- 15 Dec 2026: a sale the store has the real click for stays on the ad clicked (replaces the 12 Oct rule) ---
+
+def _real_click_world(monkeypatch):
+    """Meta's per-hour report mocked for the hour of a sale 30 minutes ago; returns (now, tz, hour)."""
+    tz = dt.timezone(dt.timedelta(hours=-4))
+    monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123"])
+
+    async def account_tz(acct):
+        return tz
+    monkeypatch.setattr(meta_ads, "account_tz", account_tz)
+    now = time.time() - 1800
+    return now, tz, dt.datetime.fromtimestamp(now, tz)
+
+
+def _store_sale(oid, now, record, total="59.95"):
+    o = make_order(oid, ts=now, total_price=total)
+    db.upsert_order(o)
+    db.mark_order(str(oid), "sent", kind="purchase")
+    db.set_order_attribution(str(oid), record)
+    return o
+
+
+_AD77 = {"ad_id": "77", "ad_name": "Ad 77", "adset_id": "S5", "adset_name": "Top 5 set", "campaign_id": "C5",
+         "campaign_name": "Top 5 - Untamed Hunter"}
+_ORGANS = {"ad_id": "ORG1", "ad_name": "Organs ad", "adset_id": "SO", "adset_name": "Organs set", "campaign_id": "CO",
+           "campaign_name": "organs"}
+_ADS_ROWS = [{**{k: _AD77[k] for k in ("campaign_id", "campaign_name", "adset_id", "adset_name")}, "ad_id": "77",
+              "ad_name": "Ad 77", "spend": 20.0, "meta_purchases": 0.0},
+             {**{k: _ORGANS[k] for k in ("campaign_id", "campaign_name", "adset_id", "adset_name")}, "ad_id": "ORG1",
+              "ad_name": "Organs ad", "spend": 30.0, "meta_purchases": 1.0, "meta_value": 59.95}]
+
+
+def _by_ad(built):
+    return {a["ad_id"]: a for c in built["campaigns"] for g in c["groups"] for a in g["ads"]}
+
+
+def test_a_sale_with_a_real_click_stays_on_the_ad_clicked_when_meta_credits_another_c5306(monkeypatch):
+    # #c5306, 15 Dec 2026: an iPhone buyer in Serbia clicked ad 77 in "Top 5 - Untamed Hunter"; Meta (estimating)
+    # put the purchase on "organs", which doesn't even run in Serbia. The sale stays on ad 77.
+    now, tz, hour = _real_click_world(monkeypatch)
+    clicked = {"meta": True, "click": True, "source": "browser", "channel": "Meta ads", "fbc": "fb.1.1.IwZX", **_AD77}
+    o = _store_sale(5306, now, clicked)
+    direct = _store_sale(5307, now, {"meta": False, "channel": "Direct", "fbc": ""})        # same hour, same value
+
+    async def hourly(day):
+        if day != hour.date().isoformat():
+            return {}
+        return {("ORG1", hour.hour): {"n": 1, "value": 59.95, **_ORGANS}}
+    monkeypatch.setattr(meta_ads, "hourly_ad_purchases", hourly)
+    hub._pick_tasks.clear()
+    plain = hub._facts([o, direct], now - 3600, now + 60)
+    got = asyncio.run(hub.with_meta_picks(plain))
+    assert [f["id"] for f in got] == [f["id"] for f in plain]                   # the same facts, the same order
+    by_id = {f["id"]: f for f in got}
+    sale = by_id["5306"]
+    assert "meta_pick" not in sale and sale["meta_says"]["ad_id"] == "ORG1"
+    assert sale["credit"]["ad_id"] == "77" and sale["credit"]["campaign_name"] == "Top 5 - Untamed Hunter"
+    # Meta's purchase was used up by the sale it belongs to: the Direct sale of the same value is not handed it.
+    assert "meta_pick" not in by_id["5307"] and "meta_says" not in by_id["5307"] and by_id["5307"]["credit"]["meta"] is False
+
+    built = hub.build_creatives(got, _ADS_ROWS, "adset", every_ad=True)
+    ads = _by_ad(built)
+    assert (ads["77"]["store_sales"], ads["77"]["orders"], ads["77"]["last_clicks"]) == (1, ["#c5306"], 0)
+    assert (ads["ORG1"]["store_sales"], ads["ORG1"]["meta_purchases"]) == (0, 1.0)         # Meta 1, store 0
+    assert ads["77"]["store_revenue"] == pytest.approx(59.95)
+    # Totals are what they were: the same sale, counted once, the same money.
+    plain_built = hub.build_creatives(plain, _ADS_ROWS, "adset", every_ad=True)
+    for k in ("store_sales", "store_revenue", "meta_purchases", "spend"):
+        assert built["totals"][k] == plain_built["totals"][k]
+    assert built["totals"]["store_sales"] == 1 and built["unlabelled"]["store_sales"] == 0
+    # Assists: the ad clicked is the closer; Meta's ad is no closer. The account and the line follow the click.
+    assert hub._line_of_fact(sale, {}) == hub._line_of_campaign("Top 5 - Untamed Hunter", "C5")
+    assert not hub.account_owns(sale, {"ORG1"}, {"CO"}) and hub.account_owns(sale, {"77"}, set())
+    # Last link click list: shown as what Meta said, flagged as kept where it was clicked.
+    (row,) = hub.last_click_only(got)
+    assert (row["order"], row["clicked"]["ad_id"], row["meta"]["ad_id"], row["kept"]) == ("#c5306", "77", "ORG1", True)
+
+
+def test_a_best_guess_sale_still_follows_metas_pick(monkeypatch):
+    # No real click behind it (a best guess credited ad 77): Meta's pick moves it, as before 15 Dec 2026.
+    now, tz, hour = _real_click_world(monkeypatch)
+    guess = {"meta": True, "click": False, "source": "best_guess", "channel": "Meta ads", "meta_claimed": "Direct",
+             "fbc": "", **_AD77}
+    o = _store_sale(5310, now, guess)
+
+    async def hourly(day):
+        if day != hour.date().isoformat():
+            return {}
+        return {("ORG1", hour.hour): {"n": 1, "value": 59.95, **_ORGANS}}
+    monkeypatch.setattr(meta_ads, "hourly_ad_purchases", hourly)
+    hub._pick_tasks.clear()
+    plain = hub._facts([o], now - 3600, now + 60)
+    (sale,) = asyncio.run(hub.with_meta_picks(plain))
+    assert "meta_says" not in sale and sale["meta_pick"]["ad_id"] == "ORG1"
+    built = hub.build_creatives([sale], _ADS_ROWS, "adset", every_ad=True)
+    ads = _by_ad(built)
+    assert (ads["ORG1"]["store_sales"], ads["77"]["store_sales"], ads["77"]["last_clicks"]) == (1, 0, 1)
+    assert built["totals"]["store_sales"] == 1
+    (row,) = hub.last_click_only([sale])
+    assert row["kept"] is False
+    # persist_meta_claims still writes Meta's pick onto a best match (Meta's own report wins over it).
+    hub._pick_tasks.clear()
+    assert asyncio.run(hub.persist_meta_claims()) == 1
+    assert db.orders_by_id(["5310"])["5310"]["attribution"]["ad_id"] == "ORG1"
+
+
+def test_a_sale_meta_agrees_with_carries_neither_pick_nor_says(monkeypatch):
+    now, tz, hour = _real_click_world(monkeypatch)
+    o = _store_sale(5311, now, {"meta": True, "click": True, "source": "browser", "channel": "Meta ads", **_AD77})
+
+    async def hourly(day):
+        return {("77", hour.hour): {"n": 1, "value": 59.95, **_AD77}} if day == hour.date().isoformat() else {}
+    monkeypatch.setattr(meta_ads, "hourly_ad_purchases", hourly)
+    hub._pick_tasks.clear()
+    (sale,) = asyncio.run(hub.with_meta_picks(hub._facts([o], now - 3600, now + 60)))
+    assert "meta_pick" not in sale and "meta_says" not in sale
+
+
+@pytest.mark.parametrize("credit, real", [
+    # A recorded link that names its ad: real.
+    ({"meta": True, "source": "browser", "ad_id": "77"}, True),
+    ({"meta": True, "source": "shopify_last_visit", "ad_name": "Ad 77"}, True),
+    ({"meta": True, "source": "order_note", "ad_id": "77"}, True),
+    ({"meta": True, "source": "click_id", "ad_id": "77", "identity_refreshed": True}, True),      # proven by Shopify's visit
+    ({"meta": True, "source": "browser", "ad_id": "77", "identity_refreshed": "handoff"}, True),
+    ({"meta": True, "source": "first_visit", "ad_id": "77"}, True),                               # first page, with its time
+    # No ad named, or no Meta credit: not a click on an ad.
+    ({"meta": True, "source": "browser"}, False),
+    ({"meta": True, "source": "click_id", "ad_id": None, "ad_name": ""}, False),
+    ({"meta": False, "channel": "Direct", "ad_id": "77"}, False),
+    ({}, False),
+    (None, False),
+    # The ad came from somewhere other than the buyer's link.
+    ({"meta": True, "source": "best_match", "ad_id": "77"}, False),
+    ({"meta": True, "source": "best_guess", "ad_id": "77"}, False),
+    ({"meta": True, "source": "meta_claim", "ad_id": "77"}, False),
+    ({"meta": True, "source": "first_visit_unverified", "ad_id": "77"}, False),
+    ({"meta": True, "source": "last_named_click", "ad_id": "77"}, False),                         # borrowed from an earlier click
+    ({"meta": True, "source": "browser", "ad_id": "77", "meta_claimed": "Direct"}, False),
+    ({"meta": True, "source": "browser", "ad_id": "77", "identity_refreshed": "meta_pick"}, False),
+    ({"meta": True, "source": "browser", "ad_id": "77", "identity_refreshed": "meta_credit"}, False),
+    ({"meta": True, "source": "browser", "ad_id": "77", "identity_refreshed": "meta_claim"}, False),
+    ({"meta": True, "source": "browser", "ad_id": "77", "identity_refreshed": "best_match"}, False),
+])
+def test_has_real_click_classes_every_source(credit, real):
+    assert hub.has_real_click(credit) is real

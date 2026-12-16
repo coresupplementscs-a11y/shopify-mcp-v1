@@ -888,7 +888,7 @@ footer a,.linkbtn{color:var(--dim)}
 
   <section class="sec" id="sec-lastclick" style="display:none" aria-labelledby="h-lastclick">
     <div class="sec-h">
-      <div><h2 id="h-lastclick">Last link click</h2><div class="sub">The ad that brought the buyer in, when Meta gave the sale to another ad.</div></div>
+      <div><h2 id="h-lastclick">Last link click</h2><div class="sub">The ad that brought the buyer in, when Meta credited a different ad. The sale stays on the ad clicked when the store saw the click (15 Dec 2026); it moves to the ad Meta credited only when the store has no real click.</div></div>
     </div>
     <div class="sec-body"><div class="empty">Loading.</div></div>
   </section>
@@ -2347,13 +2347,13 @@ var PNL = (function () {
     var tip = 'Assisted ' + plural(n, 'sale', 'sales') + ' that ' + (n === 1 ? 'was' : 'were') + ' closed by: ' + listShort(named, 12);
     return '<span class="assist" data-tip="' + esc(tip) + '">' + esc(num(n)) + '<span class="sr"> ' + esc(tip) + '</span></span>';
   }
-  // Only on an ad Meta and the store disagree on: buyers clicked in on this ad,
-  // and Meta gave the sale to another ad (the last one they tapped).
+  // Only on an ad Meta and the store disagree on and the store had no real click for (15 Dec 2026): buyers
+  // clicked in on this ad, and the sale moved to the ad Meta credited (the last one they tapped).
   function lastClick(a) {
     var n = +a.last_clicks || 0;
     if (!n) return '';
-    var tip = 'Last link click: ' + plural(n, 'buyer', 'buyers') + ' came to the store from this ad, but Meta gave the sale to ' +
-      listShort(a.last_click_to || [], 6) + ' (the last ad they tapped). ' + listShort(a.last_click_orders || [], 6);
+    var tip = 'Last link click: ' + plural(n, 'buyer', 'buyers') + ' came to the store from this ad, but the store had no real click to keep the sale here, so it counts on ' +
+      listShort(a.last_click_to || [], 6) + ', the ad Meta credited (the last ad they tapped). ' + listShort(a.last_click_orders || [], 6);
     return '<span class="lclick" data-tip="' + esc(tip) + '">last link click ' + esc(num(n)) + '<span class="sr"> ' + esc(tip) + '</span></span>';
   }
   function adRow(a, cur, on) {
@@ -2475,8 +2475,9 @@ var PNL = (function () {
     if (camps.length) {
       h += '<p class="sub small foot">An ad gets a row when it got a sale ' + esc(words) +
         ', in the store or in Ads Manager; the rest are summed in the grey lines. ' +
-        'A sale counts where Meta counts it. When Meta credited a different ad from the one the buyer clicked in on, ' +
-        'that ad shows a small last link click instead. ' +
+        'A sale counts on the ad the buyer clicked when the store has their real click (15 Dec 2026), even if Meta credited a different ad. ' +
+        'Only a sale with no real click (no ad, a best guess, or a click that named no ad) counts where Meta counts it, ' +
+        'and the ad the buyer clicked in on then shows a small last link click instead. ' +
         'Assists are sales where the buyer clicked this ad earlier, before the ad that got the sale. ' +
         'Ad set, batch and campaign totals count each of these sales once, however many of their ads the buyer clicked. ' +
         'They are never added to sales or revenue. Meta sales in brackets: click means bought within 7 days of clicking ' +
@@ -2628,7 +2629,7 @@ var PNL = (function () {
     }
     var A = d.assists || {};
     h += '<h3 class="ev-h">Assists</h3><div class="sub small">Ads buyers clicked earlier, before the creative that got the sale.</div>' + assistsHtml(A);
-    h += '<h3 class="ev-h">Last link click</h3><div class="sub small">The ad that brought the buyer in, when Meta gave the sale to another ad.</div>' +
+    h += '<h3 class="ev-h">Last link click</h3><div class="sub small">The ad that brought the buyer in, when Meta credited a different ad. The sale stays on the ad clicked when the store saw the click (15 Dec 2026); it moves to the ad Meta credited only when the store has no real click.</div>' +
       lastClickHtml(A, cur, words);
     h += '<h3 class="ev-h">Creatives that sold</h3>' + campsHtml(d, cur, on, isNum(d.min_ad_spend) ? +d.min_ad_spend : null, words, 'Evoria ');
     var orders = objects(d.orders);
@@ -2684,7 +2685,7 @@ var PNL = (function () {
     }
     var A = d.assists || {};
     h += '<h3 class="ev-h">Assists</h3><div class="sub small">Ads buyers clicked earlier, before the creative that got the sale.</div>' + assistsHtml(A);
-    h += '<h3 class="ev-h">Last link click</h3><div class="sub small">The ad that brought the buyer in, when Meta gave the sale to another ad.</div>' +
+    h += '<h3 class="ev-h">Last link click</h3><div class="sub small">The ad that brought the buyer in, when Meta credited a different ad. The sale stays on the ad clicked when the store saw the click (15 Dec 2026); it moves to the ad Meta credited only when the store has no real click.</div>' +
       lastClickHtml(A, cur, words);
     h += '<h3 class="ev-h">Creatives that sold</h3>' + campsHtml(d, cur, on, isNum(d.min_ad_spend) ? +d.min_ad_spend : null, words, (a.name || 'Account') + ' ');
     var orders = objects(d.orders);
@@ -2826,8 +2827,9 @@ var PNL = (function () {
       '<div class="as-count"><div class="as-n">' + esc(num(r.assists)) + '</div></div></div>';
   }
 
-  // Sales Meta gave to another ad than the one the buyer clicked in on. Only
-  // those: a sale Meta and the store agree on is never listed here.
+  // Sales Meta credited to another ad than the one the buyer clicked in on. Only
+  // those: a sale Meta and the store agree on is never listed here. A sale the store has the
+  // real click for (r.kept, 15 Dec 2026) stays on the ad clicked; the other moved to Meta's ad.
   function lcAd(x) {
     x = x || {};
     return '<div class="as-where' + (x.adset_name ? '' : ' blank') + '">' + (x.adset_name ? esc(x.adset_name) : '&nbsp;') + '</div>' +
@@ -2855,13 +2857,14 @@ var PNL = (function () {
   function lastClickHtml(d, cur, words) {
     var rows = objects(d.last_click_only);
     return !rows.length ? '<div class="empty">Meta and the store agree on every sale ' + esc(words) + '.</div>'
-      : '<div class="as-list"><div class="lc-head" aria-hidden="true"><span>Ad clicked in</span><span>Meta gave the sale to</span>' +
+      : '<div class="as-list"><div class="lc-head" aria-hidden="true"><span>Ad clicked in</span><span>Meta credited</span>' +
         '<span class="r">Sale</span></div>' +
         rows.map(function (r) {
           return '<div class="lc-row"><div class="lc-ad">' + lcAd(r.clicked) + '</div>' +
             '<div class="lc-meta">' + lcAd(r.meta) + '</div>' +
             '<div class="lc-sale"><div class="as-name">' + esc(money(r.revenue, cur)) + '</div>' +
-            '<div class="as-where">' + esc((r.order || '') + (r.time_local ? ' \u00b7 ' + r.time_local : '')) + '</div></div></div>';
+            '<div class="as-where">' + esc((r.order || '') + (r.time_local ? ' \u00b7 ' + r.time_local : '') +
+              (r.kept ? ' \u00b7 stays on the ad clicked' : ' \u00b7 counted on the ad Meta credited')) + '</div></div></div>';
         }).join('') + '</div>';
   }
   function renderAssists(d) {

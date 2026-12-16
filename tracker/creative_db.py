@@ -149,8 +149,9 @@ def _pct(a: float, b: float) -> Optional[float]:
 
 async def _sales(rows: list[dict]) -> tuple[dict[str, dict], str]:
     """Store sales and revenue per ad id, lifetime: the same attribution the Creatives tab uses
-    (the tracker's stored credit, Meta's pick where Meta put a sale on another ad, cancelled sales
-    counted as there). An assist is never a sale. Orders come from the tracker's own record."""
+    (the tracker's stored credit; Meta's pick only for a sale with no real click, 15 Dec 2026, so a sale
+    stays on the ad clicked; cancelled sales counted as there). An assist is never a sale. Orders come
+    from the tracker's own record."""
     import hub                                  # late import: hub loads this module on use
     try:
         orders = [r["order_json"] for r in db.orders_since(0.0, ("sent", "skipped", "pending", "failed"))]
