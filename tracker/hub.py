@@ -1292,7 +1292,8 @@ def _assist_name(a: dict) -> str:
 
 def _shown_credit(f: dict) -> Optional[dict]:
     """The credit the orders list shows: the store's, or, for a sale the store saw no ad for,
-    the ad Meta's report puts it on (meta_pick: #5325, an Evoria sale on NB-14-f, Oct 27)."""
+    the ad Meta's report puts it on (meta_pick: #5325, an Evoria sale on NB-14-f, Oct 27). A sale with a
+    real click (15 Dec 2026) names its ad, so it always shows the store's; "meta_says" is never shown here."""
     c, p = f.get("credit"), f.get("meta_pick")
     if not p or any(_named(c or {})):
         return c
@@ -1580,11 +1581,42 @@ def _named(c: dict) -> tuple[str, str]:
     return str(c.get("ad_id") or "").strip(), str(c.get("ad_name") or "").strip()
 
 
+# Credits that name an ad without a click of the buyer's behind it (15 Dec 2026): a best match / best guess
+# (db.BEST_SOURCES), Meta's own report written onto the record ("meta_claim"), the first landing page with
+# no click time ("first_visit_unverified"), and the ad borrowed from an earlier click when the last one
+# named none ("last_named_click", set in _facts). identity_refreshed says the same when the ad's names
+# came from Meta's report or a best match instead of the buyer's link ("meta_credit" is tracking.
+# name_from_meta_credit; "meta_pick" db.name_order_from_meta). meta_claimed marks a sale the store saw
+# arrive another way (Direct, Google) that Meta then claimed.
+NOT_A_CLICK_SOURCES = (*db.BEST_SOURCES, "meta_claim", "first_visit_unverified", "last_named_click")
+NOT_A_CLICK_IDENTITY = ("best_match", "meta_claim", "meta_pick", "meta_credit")
+
+
+def has_real_click(credit: Optional[dict]) -> bool:
+    """Whether the store has the buyer's real ad click for a sale (15 Dec 2026): a Meta credit that
+    names its ad (ad_id or ad_name) from a recorded link (the pixel, Shopify's last visit, the old
+    tracker's note, the first landing page with its time). Not a best match / best guess, a Meta claim,
+    a first visit of unknown time, an ad borrowed from an earlier click, or a name Meta's report gave.
+    Such a sale keeps its ad whatever Meta credited (with_meta_picks); the others follow Meta's pick."""
+    c = credit or {}
+    return (bool(c.get("meta")) and bool(c.get("ad_id") or c.get("ad_name"))
+            and not c.get("meta_claimed")
+            and c.get("source") not in NOT_A_CLICK_SOURCES
+            and c.get("identity_refreshed") not in NOT_A_CLICK_IDENTITY)
+
+
 # --- Meta's pick ------------------------------------------------------------------
-# A sale counts where Ads Manager counts it. Meta credits the last tap on any ad,
-# even one that opened nothing; the store sees only the click that brought the
-# buyer. Where they differ, the sale goes to Meta's ad and the ad the buyer
-# clicked in on shows it as its "last link click".
+# 15 Dec 2026 (the owner, after #c5306: a Serbian buyer who clicked ad 77 in "Top 5 - Untamed Hunter",
+# which Meta put on "organs", an ad that does not run in Serbia; replaces the 12 Oct 2026 rule that a sale
+# always counts where Ads Manager counts it): when the store has the buyer's real ad click (has_real_click),
+# the sale stays on the ad clicked, whatever Meta credited. Meta credits the last tap on any ad, even one
+# that opened nothing, and estimates for iPhone buyers; the click the store recorded is the better witness.
+# Meta's pick is used only for a sale the store has no real click for (no ad at all, a click that named no
+# ad, a best match / best guess, Meta's own claim): it names or moves that sale to Meta's ad, as before.
+# meta_picks() still reads Meta's purchases against every sale, so a purchase Meta put on another ad is used
+# up by the sale it belongs to and never handed to a different order. For a sale with a real click Meta's
+# ad comes back as "meta_says" (same shape as "meta_pick"), shown as information and never read to move,
+# count or classify a sale. The per-ad "Meta sales" number comes from Meta's insights, not from here.
 PICK_DAYS = 31                                  # older sales keep the store's click
 PICK_WAIT = 20.0                                # seconds a page waits for Meta's report
 _pick_tasks: dict[str, asyncio.Task] = {}
@@ -1613,7 +1645,10 @@ def meta_picks(sales: list[dict], reports: dict[str, dict], tz: Any,
 
     `others` are sales the store traced to no Meta ad (a Google search, typed
     in, unknown): last, each takes a purchase Meta still has left of its
-    value, so a sale Meta claims counts for Meta's ad."""
+    value, so a sale Meta claims counts for Meta's ad.
+
+    Every Meta-credited sale takes part, real click or not (15 Dec 2026): with_meta_picks decides
+    what the result may do to a sale; here a purchase is only ever used up by the sale it belongs to."""
     left: dict[tuple, dict] = {}
     for day, rep in reports.items():
         for (ad_id, hour), e in (rep or {}).items():
@@ -1703,7 +1738,13 @@ async def with_meta_picks(facts: list[dict], store: str = "core", extra: Optiona
     store saw as "meta_claimed"). Meta's report is read per day in the
     background; days not read within PICK_WAIT keep the store's click until
     the next load. `extra`: another store's sales with no ad (evoria_unclaimed); those Meta
-    puts on one of these ads join the facts as Meta sales, the rest stay out."""
+    puts on one of these ads join the facts as Meta sales, the rest stay out.
+
+    15 Dec 2026 (replaces the 12 Oct 2026 rule that Meta's ad always won; #c5306): a sale the store has
+    the buyer's real ad click for (has_real_click) never carries "meta_pick". Where Meta credited another
+    ad it carries "meta_says" instead, the same dict, which nothing reads to move or count the sale: it
+    stays on the ad clicked. Only a sale without a real click is named or moved by Meta's pick. The
+    facts, their order and their count are the same either way."""
     if not config.META_AD_ACCOUNT_IDS:
         return facts
     extra = [f for f in extra or [] if f.get("ts") and f["ts"] >= time.time() - PICK_DAYS * 86400]
@@ -1744,7 +1785,9 @@ async def with_meta_picks(facts: list[dict], store: str = "core", extra: Optiona
             c = f["credit"] or {}
             f = {**f, "credit": {**c, "meta": True, "channel": "Meta ads",
                                  "meta_claimed": "Evoria" if f.get("store") == "evoria" else c.get("channel") or "Unknown"}}
-        out.append({**f, "meta_pick": p} if p and str(p["ad_id"]) != str(f["credit"].get("ad_id") or "") else f)
+        if p and str(p["ad_id"]) != str(f["credit"].get("ad_id") or ""):
+            f = {**f, ("meta_says" if has_real_click(f["credit"]) else "meta_pick"): p}
+        out.append(f)
     return out
 
 
@@ -2113,9 +2156,12 @@ def build_creatives(facts: list[dict], rows: list[dict], group: str, names: Opti
                     min_spend: Optional[float] = None, every_ad: bool = False) -> dict:
     """Meta's per-ad numbers side by side with the sales Shopify confirms for
     each ad, grouped campaign > ad set (or batch) > ad. A sale counts for the
-    last ad its buyer clicked, or for the ad Meta credited when Meta put it on
-    another ad ("meta_pick"); then the ad clicked in shows it as a last link
-    click, never a sale. Earlier ads it names count as assists, which never
+    last ad its buyer clicked. 15 Dec 2026 (replaces the 12 Oct 2026 rule that
+    Meta's ad always won; #c5306): a sale the store has the buyer's real click
+    for (has_real_click) stays on that ad even when Meta credited another;
+    Meta's pick ("meta_pick", only on a sale without a real click) counts it
+    for the ad Meta credited, and then the ad clicked in, if it named one,
+    shows it as a last link click, never a sale. "meta_says" is never read. Earlier ads it names count as assists, which never
     add to sales or revenue. An ad with sales but no delivery in the
     range gets its row from the sale, named by Meta by its id (`names`) when
     Meta knows it, else by its link.
@@ -2461,7 +2507,8 @@ def build_assists(facts: list[dict], names: Optional[dict] = None, since: float 
     helped: dict[str, dict] = {}
     without = 0
     for f in confirmed:
-        # The ad that got the sale: Meta's, when Meta credited another ad than the one clicked in.
+        # The ad that got the sale: the one clicked in, or (15 Dec 2026: only a sale with no real click, #c5306)
+        # Meta's when Meta credited another ad. "meta_says" never changes it.
         closer = f.get("meta_pick") or f["credit"]
         ck = key(closer)                        # "" when the link didn't say which ad got the sale
         clicked = key(f["credit"])              # shown as its last link click, never an assist
@@ -2570,7 +2617,7 @@ def build_email(facts: list[dict], rows: list[dict]) -> dict:
 async def api_evoria(request: Request) -> dict:
     """The Evoria tab: Evoria's own sales (its webhooks, evoria.py), its ads (those
     whose clicks land on an Evoria page) and its shoppers, by the same rules as
-    Core's Creatives: last click, Meta's pick, assists never sales. Nothing of
+    Core's Creatives: last click (Meta's pick only for a sale with no real click, 15 Dec 2026), assists never sales. Nothing of
     Core's is read, and nothing here reaches Core's tabs."""
     rng = _req_range(request)
     ads = await _ads(rng["since"], rng["until"], store="evoria")
@@ -2635,8 +2682,9 @@ def _whose(name: str) -> str:
 
 
 def account_owns(f: dict, ads: set, camps: set) -> bool:
-    """Whether a new sale is one account's: the ad it counts for (the last clicked, or Meta's pick)
-    is one of the account's ads, or sits in one of its campaigns."""
+    """Whether a new sale is one account's: the ad it counts for (the last clicked, or Meta's pick for a
+    sale with no real click, 15 Dec 2026) is one of the account's ads, or sits in one of its campaigns.
+    "meta_says" never counts: a sale stays on the ad clicked."""
     c = f.get("credit") or {}
     if f.get("type") != "new_sale" or not c.get("meta"):
         return False
@@ -2769,7 +2817,7 @@ def _line_of_fact(f: dict, camp_lines: dict) -> str:
     line = _line_of_order(f.get("order") or {})
     if line != REST_LINE:
         return line
-    for a in (f.get("credit") or {}, f.get("meta_pick") or {}):
+    for a in (f.get("credit") or {}, f.get("meta_pick") or {}):     # "meta_says" never: the sale stays on its click
         cid = str(a.get("campaign_id") or "")
         got = camp_lines.get(cid) if cid in camp_lines else (
             _line_of_campaign(a.get("campaign_name"), cid) if (a.get("campaign_name") or cid) else REST_LINE)
@@ -2904,18 +2952,21 @@ def add_to_cart_check(start: float, end: float, catalog: Optional[list] = None) 
 
 def last_click_only(facts: list[dict], names: Optional[dict] = None) -> list[dict]:
     """The sales whose buyer clicked in on one ad while Meta credited another,
-    newest first: the ad clicked in, the ad Meta gave the sale, and the sale.
-    Only where the two differ; a sale both agree on isn't listed."""
+    newest first: the ad clicked in, the ad Meta credited, and the sale.
+    Only where the two differ; a sale both agree on isn't listed.
+    15 Dec 2026 (replaces the 12 Oct 2026 rule that the sale always went to Meta's ad): "kept" is True
+    for a sale the store has the real click for ("meta_says"): it stays on the ad clicked, and Meta's
+    ad is shown only as what Meta said. Otherwise it moved to Meta's ad ("meta_pick")."""
     names = names or {}
     out = []
     for f in sorted(facts, key=lambda f: -(f.get("ts") or 0)):
-        p, c = f.get("meta_pick"), f["credit"]
+        p, c = f.get("meta_pick") or f.get("meta_says"), f["credit"]
         if not p or f["type"] != "new_sale" or not any(_named(c)):   # no ad clicked in to show
             continue
         known = names.get(str(c.get("ad_id") or "")) or {}
         out.append({"order": f["order"].get("name") or f["id"],
                     "time_local": _time_local(dt.datetime.fromtimestamp(f["ts"], config.store_tz())) if f.get("ts") else "",
-                    "revenue": round(f["revenue"], 2),
+                    "revenue": round(f["revenue"], 2), "kept": not f.get("meta_pick"),
                     "clicked": {"ad_name": known.get("ad_name") or c.get("ad_name") or "",
                                 "adset_name": known.get("adset_name") or c.get("adset_name") or "",
                                 "ad_id": str(c.get("ad_id") or "")},
