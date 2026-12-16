@@ -2161,8 +2161,8 @@ def build_creatives(facts: list[dict], rows: list[dict], group: str, names: Opti
     for (has_real_click) stays on that ad even when Meta credited another;
     Meta's pick ("meta_pick", only on a sale without a real click) counts it
     for the ad Meta credited, and then the ad clicked in, if it named one,
-    shows it as a last link click, never a sale. "meta_says" is never read. Earlier ads it names count as assists, which never
-    add to sales or revenue. An ad with sales but no delivery in the
+    shows it as a last link click, never a sale. "meta_says" is never read.
+    Earlier ads it names count as assists, which never add to sales or revenue. An ad with sales but no delivery in the
     range gets its row from the sale, named by Meta by its id (`names`) when
     Meta knows it, else by its link.
 
@@ -2617,8 +2617,8 @@ def build_email(facts: list[dict], rows: list[dict]) -> dict:
 async def api_evoria(request: Request) -> dict:
     """The Evoria tab: Evoria's own sales (its webhooks, evoria.py), its ads (those
     whose clicks land on an Evoria page) and its shoppers, by the same rules as
-    Core's Creatives: last click (Meta's pick only for a sale with no real click, 15 Dec 2026), assists never sales. Nothing of
-    Core's is read, and nothing here reaches Core's tabs."""
+    Core's Creatives: last click (Meta's pick only for a sale with no real click, 15 Dec 2026),
+    assists never sales. Nothing of Core's is read, and nothing here reaches Core's tabs."""
     rng = _req_range(request)
     ads = await _ads(rng["since"], rng["until"], store="evoria")
     real = evoria.facts(rng["start"], rng["end"])
