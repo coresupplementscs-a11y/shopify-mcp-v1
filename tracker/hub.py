@@ -2162,9 +2162,9 @@ def build_creatives(facts: list[dict], rows: list[dict], group: str, names: Opti
     Meta's pick ("meta_pick", only on a sale without a real click) counts it
     for the ad Meta credited, and then the ad clicked in, if it named one,
     shows it as a last link click, never a sale. "meta_says" is never read.
-    Earlier ads it names count as assists, which never add to sales or revenue. An ad with sales but no delivery in the
-    range gets its row from the sale, named by Meta by its id (`names`) when
-    Meta knows it, else by its link.
+    Earlier ads it names count as assists, which never add to sales or revenue.
+    An ad with sales but no delivery in the range gets its row from the sale,
+    named by Meta by its id (`names`) when Meta knows it, else by its link.
 
     With `min_spend`, only ads that spent that much get a row. The rest are
     summed in `small`: a group's own under its ads, and at the campaign the
