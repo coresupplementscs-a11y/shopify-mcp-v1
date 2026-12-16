@@ -462,7 +462,7 @@ def line_paid(item: dict) -> float:
     return round(max(0.0, gross - max(0.0, off)), 2)
 
 
-def build_order_event(order: dict, kind: str, sess: dict) -> dict:
+def build_order_event(order: dict, kind: str, sess: dict, first_seen: bool = True) -> dict:
     renewal = kind == "renewal"
     bill = _dict(order.get("billing_address"))
     ship = _dict(order.get("shipping_address"))
@@ -509,7 +509,7 @@ def build_order_event(order: dict, kind: str, sess: dict) -> dict:
         external_ids=[browser.get("client_id") or "", _s(cust.get("id"), 64), browser.get("landing_fbp") or ""],
         ip="" if renewal else (order_ip or browser.get("ip") or ""),
         user_agent="" if renewal else (order_ua or browser.get("user_agent") or ""),
-        fbp=browser.get("fbp") or "", fbc=fbc,
+        fbp=browser.get("fbp") or "", fbc=fbc, first_seen=first_seen,
     )
     oid = str(order["id"])
     action_source = "system_generated" if renewal else _action_source(order, sess)

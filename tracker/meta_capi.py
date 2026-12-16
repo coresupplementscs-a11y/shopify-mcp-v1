@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import time
 import unicodedata
 from typing import Any, Iterable, Optional
 
@@ -90,12 +91,68 @@ def _hashed(values: Iterable[str]) -> list[str]:
     return [_sha(v) for v in out]
 
 
+# --- the first time we saw an ad click (Dec 15 2026) -------------------------------------------
+# Meta's fbc is fb.1.<ms the fbclid was first seen>.<fbclid>. A buyer lands on one of our landing pages
+# first and the store stamps the same fbclid again when they click through, so store events and the
+# Purchase reached Meta with a click time seconds or minutes late. The landing page's own events
+# (/lp) remember the earliest time each click was seen; every user_data we build sends that time
+# when it is earlier than the one on the fbc. Only the time in what Meta is sent changes: sessions.fbc,
+# orders.attribution and the winner logic keep the fbc they decided.
+FIRST_CLICK_KEY = "click_first:"
+FIRST_CLICK_MAX_AGE = 90 * 86400               # an fbc cookie lives 90 days
+FIRST_CLICK_SKEW = 60                          # a landing time this far ahead of us is a bad clock
+
+
+def note_first_click(fbc: Any, now: Optional[float] = None) -> bool:
+    """Remember when a landing page first saw this fbc's click, never later than what is on record.
+    Stand-ins, the Facebook browser's link tags and organic clicks are not remembered. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        fbc = attribution.real_fbc(fbc)
+        click, at = attribution.fbc_fbclid(fbc), attribution.click_time(fbc)
+        if not click or at is None or attribution.organic_click(click):
+            return False
+        if at > now + FIRST_CLICK_SKEW or at < now - FIRST_CLICK_MAX_AGE:
+            return False
+        ms = int(at * 1000)
+        key = FIRST_CLICK_KEY + attribution.click_key(click)
+        try:
+            known = int(db.kv_get(key) or 0)
+        except ValueError:
+            known = 0
+        if known and known <= ms:
+            return False
+        db.kv_set(key, str(ms))
+        return True
+    except Exception:
+        log.exception("could not remember the first time a click was seen")
+        return False
+
+
+def first_seen_fbc(fbc: str) -> str:
+    """The fbc with its time replaced by the earliest time a landing page saw the same click, only when
+    that is earlier. The fbclid never changes and the time never moves later; any failure sends the fbc as it is."""
+    try:
+        click = attribution.fbc_fbclid(fbc)
+        at = attribution.click_time(fbc)
+        if not click or at is None:
+            return fbc
+        known = int(db.kv_get(FIRST_CLICK_KEY + attribution.click_key(click)) or 0)
+        if known <= 0 or known >= int(at * 1000):
+            return fbc
+        head = fbc.split(".", 3)
+        return f"{head[0]}.{head[1]}.{known}.{click}"
+    except Exception:
+        return fbc
+
+
 def build_user_data(*, emails: Iterable[str] = (), phones: Iterable[str] = (),
                     first_name: str = "", last_name: str = "", city: str = "",
                     state: str = "", zip_code: str = "", country: str = "",
                     external_ids: Iterable[str] = (), ip: str = "", user_agent: str = "",
-                    fbp: str = "", fbc: str = "") -> dict:
-    """Return Meta user_data with PII normalised and hashed, identifiers raw."""
+                    fbp: str = "", fbc: str = "", first_seen: bool = True) -> dict:
+    """Return Meta user_data with PII normalised and hashed, identifiers raw. The fbc carries the earliest
+    time a landing page saw its click (first_seen_fbc); Evoria, a separate store, passes first_seen=False."""
     ud: dict[str, Any] = {}
     em = _hashed(norm_email(e) for e in emails)
     ph = _hashed(norm_phone(p, country) for p in phones)
@@ -112,7 +169,7 @@ def build_user_data(*, emails: Iterable[str] = (), phones: Iterable[str] = (),
     if user_agent: ud["client_user_agent"] = user_agent
     if fbp: ud["fbp"] = fbp
     fbc = attribution.real_fbc(fbc)                # never a cookie built from ?fbclid=fbclid
-    if fbc: ud["fbc"] = fbc
+    if fbc: ud["fbc"] = first_seen_fbc(fbc) if first_seen else fbc
     return ud
 
 

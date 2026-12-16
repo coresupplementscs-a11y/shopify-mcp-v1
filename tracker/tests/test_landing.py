@@ -237,3 +237,139 @@ def test_no_page_add_to_cart_means_the_checkout_still_stands_in(client, meta):
     ids = [e["event_id"] for e in meta.events if e["event_name"] == "AddToCart"]
     assert "atc_checkout_tokP4" in ids
     assert db._c().execute("SELECT COUNT(*) FROM events WHERE source='checkout' AND status='sent'").fetchone()[0] == 1
+
+
+# --- Dec 15 2026: every event for a click carries the first time a landing page saw it -------------
+
+CLICK = "IwAR" + "q" * 60                                     # a real-looking fbclid
+STORE = "https://getcoresupps.com/products/spermfuel?utm_source=facebook&ad_id=A1&fbclid=" + CLICK
+LAND = f"https://fertilityinmen.netlify.app/?utm_source=facebook&ad_id=A1&fbclid={CLICK}"
+
+
+def fbc_at(seconds_ago, click=CLICK):
+    return f"fb.1.{int((time.time() - seconds_ago) * 1000)}.{click}"
+
+
+def first_clicks():
+    import db
+    return {r["key"]: r["value"] for r in db.query("SELECT key, value FROM meta_kv WHERE key LIKE 'click_first:%'")}
+
+
+def ms(fbc):
+    return int(fbc.split(".")[2])
+
+
+def test_the_landing_click_time_follows_the_click_to_the_store_and_the_purchase(client, meta):
+    import asyncio
+    import json as js
+    import attribution
+    import db
+    import tracking
+    from test_tracker import iso, order, pixel, signed_webhook
+    landed = fbc_at(300)                                                # the visitor landed five minutes ago
+    assert post(client, name="PageView", id="PageView_first", url=LAND, fbc=landed).status_code == 204
+    run_pending(client)
+    assert first_clicks() == {"click_first:" + attribution.click_key(CLICK): str(ms(landed))}
+    # ...then clicked through: the store stamps the same fbclid with its own, later, arrival time.
+    store_fbc = fbc_at(0)
+    for name, extra in (("page_viewed", {}), ("product_added_to_cart", {"custom": {"value": 59.95, "currency": "USD",
+                        "items": [{"product_id": "111", "quantity": 2}]}}),
+                        ("checkout_started", {"checkout": {"token": "chk_abc", "email": "jane.doe@example.com"},
+                         "custom": {"value": 59.95, "currency": "USD", "items": [{"product_id": "111", "quantity": 2}]}})):
+        assert pixel(client, name=name, url=STORE, fbc=store_fbc, **extra).status_code == 204
+    run_pending(client)
+    sent = [e for e in meta.events if e["event_name"] != "PageView" or e["event_id"] != "PageView_first"]
+    assert {e["event_name"] for e in sent} >= {"PageView", "AddToCart", "InitiateCheckout"}
+    for e in sent:                                                       # every store event: the landing's time, the same fbclid
+        assert e["user_data"]["fbc"] == landed, e["event_name"]
+    # The stored session keeps what the store saw, untouched.
+    sess = db.get_session("shopify-client-1")
+    assert sess["fbc"].endswith("." + CLICK) and ms(sess["fbc"]) >= ms(store_fbc) - 5000 and ms(sess["fbc"]) > ms(landed)
+    # The Purchase: the landing's time on the wire, the decided click in the order's record.
+    assert signed_webhook(client, order(created_at=iso(5), processed_at=iso(5))).status_code == 200
+    assert asyncio.run(tracking.process_pending()) == {"sent": 1}
+    purchase = meta.events[-1]
+    assert purchase["event_name"] == "Purchase" and purchase["user_data"]["fbc"] == landed
+    rec = js.loads(db.get_order("5550001")["attribution"])
+    assert rec["fbc"].endswith("." + CLICK) and ms(rec["fbc"]) > ms(landed) and rec["fbc"] == sess["fbc"]
+    assert db.sent_purchase_fbc("5550001") == landed                     # the event as Meta got it
+    # A Subscribe is built from the Purchase's own user_data, so it carries the same time.
+    assert tracking.subscribe_event(purchase, "5550001")["user_data"]["fbc"] == landed
+
+
+def test_another_click_and_an_earlier_fbc_are_never_changed(client, meta):
+    import meta_capi
+    post(client, name="PageView", id="PageView_a", url=LAND, fbc=fbc_at(300))
+    run_pending(client)
+    other = fbc_at(10, click="IwAR" + "z" * 60)                          # a different fbclid: no entry
+    assert meta_capi.build_user_data(fbc=other)["fbc"] == other
+    older = fbc_at(3600)                                                 # an hour ago, before the landing: stays
+    assert meta_capi.build_user_data(fbc=older)["fbc"] == older
+    # A later landing event of the same click never moves the remembered time later.
+    before = first_clicks()
+    post(client, name="ListicleView", id="ListicleView_b", url=LAND, fbc=fbc_at(10))
+    run_pending(client)
+    assert first_clicks() == before
+    # ...and an earlier one moves it earlier.
+    earlier = fbc_at(900)
+    post(client, name="ListicleView", id="ListicleView_c", url=LAND, fbc=earlier)
+    run_pending(client)
+    assert list(first_clicks().values()) == [str(ms(earlier))]
+    assert meta_capi.build_user_data(fbc=fbc_at(0))["fbc"] == earlier
+    assert meta_capi.build_user_data(fbc=fbc_at(0).replace(".1.", ".2.", 1))["fbc"] == earlier.replace(".1.", ".2.", 1)
+
+
+def test_stand_ins_link_tags_organic_clicks_and_bad_times_are_not_remembered(client, meta):
+    import attribution
+    import db
+    for fbclid in ("fbclid", "fbY2xjawUwwcxyWJ0", "{{fbclid}}"):
+        post(client, name="PageView", id="PV_" + fbclid[:6],
+             url=f"https://fertilityinmen.netlify.app/?fbclid={fbclid}", fbc=fbc_at(120, click=fbclid))
+    organic = "IwAR" + "o" * 60                                          # a bio link's click, as the pixel reported it
+    db.kv_set("organic_click:" + attribution.click_key(organic), "1")
+    post(client, name="PageView", id="PV_org", url=f"https://fertilityinmen.netlify.app/?fbclid={organic}", fbc=fbc_at(120, click=organic))
+    future = f"fb.1.{int((time.time() + 600) * 1000)}.IwAR" + "f" * 60
+    ancient = f"fb.1.{int((time.time() - 91 * 86400) * 1000)}.IwAR" + "a" * 60
+    post(client, name="PageView", id="PV_fut", url=PAGE, fbc=future)
+    post(client, name="PageView", id="PV_old", url=PAGE, fbc=ancient)
+    post(client, name="PageView", id="PV_test", url=LAND + "&jump=3", fbc=fbc_at(120))      # a test copy
+    post(client, name="PageView", id="PV_bot", url=LAND, fbc=fbc_at(120), wd=True)           # a crawler
+    run_pending(client)
+    assert first_clicks() == {}
+    assert len(meta.events) == 6                                         # the six real posts went; the test copy and the crawler did not
+
+
+def test_a_database_error_never_stops_an_event(client, meta, monkeypatch):
+    import db
+    import meta_capi
+    landed = fbc_at(300)
+    post(client, name="PageView", id="PV_ok", url=LAND, fbc=landed)
+    run_pending(client)
+
+    def boom(*a, **k):
+        raise RuntimeError("database is locked")
+    real_get, real_set = db.kv_get, db.kv_set
+    monkeypatch.setattr(db, "kv_get", boom)
+    now_fbc = fbc_at(0)
+    assert meta_capi.build_user_data(fbc=now_fbc)["fbc"] == now_fbc      # the lookup failed: sent as it was
+    assert post(client, name="PageView", id="PV_err", url=LAND, fbc=now_fbc).status_code == 204
+    run_pending(client)
+    assert meta.events[-1]["event_id"] == "PV_err" and meta.events[-1]["user_data"]["fbc"] == now_fbc
+    monkeypatch.setattr(db, "kv_get", real_get)
+    monkeypatch.setattr(db, "kv_set", boom)                              # and a failed write
+    assert post(client, name="PageView", id="PV_err2", url=PAGE, fbc=fbc_at(5, click="IwAR" + "w" * 60)).status_code == 204
+    run_pending(client)
+    assert meta.events[-1]["event_id"] == "PV_err2"
+
+
+def test_evoria_keeps_the_time_it_had(client, meta, monkeypatch):
+    import evoria
+    import meta_capi
+    monkeypatch.setattr(evoria, "_ready", False)                        # this test's fresh database needs its tables
+    post(client, name="PageView", id="PV_ev", url=LAND, fbc=fbc_at(300))
+    run_pending(client)
+    url = "https://evoria.online/products/spermfuel?utm_source=facebook&ad_id=1&fbclid=" + CLICK
+    ev = evoria.ingest_pixel({"name": "page_viewed", "id": "e1", "url": url, "cid": "evo-1", "fbp": "fb.1.1.2"},
+                             "203.0.113.9", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148")
+    assert ev["user_data"]["fbc"].endswith("." + CLICK) and ms(ev["user_data"]["fbc"]) > ms(fbc_at(100))
+    assert meta_capi.build_user_data(fbc=ev["user_data"]["fbc"], first_seen=False)["fbc"] == ev["user_data"]["fbc"]

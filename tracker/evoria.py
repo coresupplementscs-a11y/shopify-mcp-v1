@@ -264,7 +264,7 @@ def ingest_pixel(p: dict, ip: str, user_agent: str) -> Optional[dict]:
         "action_source": "website",
         "event_source_url": url,
         "user_data": meta_capi.build_user_data(ip=_s(ip, 64), user_agent=_s(user_agent, 400), fbp=fbp, fbc=fbc,
-                                               external_ids=[client_id]),
+                                               external_ids=[client_id], first_seen=False),
         "custom_data": {**_custom(name, p.get("custom")), "store": "evoria"},
     }
     return event
@@ -447,7 +447,7 @@ async def process_order(order_id: str) -> str:
     decision = attribution.resolve(order, sess, journey=None, catalog=catalog) if kind == "purchase" else \
         {"attribution": {"meta": False, "channel": "MRR"}, "fbc": ""}
     browser = {**sess, "decided_fbc": decision["fbc"]} if kind == "purchase" else {}
-    event = tracking.build_order_event(order, kind, browser)
+    event = tracking.build_order_event(order, kind, browser, first_seen=False)
     event["event_id"] = EVENT_PREFIX + event["event_id"]
     event.setdefault("custom_data", {})["store"] = "evoria"
     if event.get("action_source") == "website":
@@ -492,7 +492,7 @@ def match_keys(order_id: str) -> dict:
     rec = json.loads(rows[0]["attribution"] or "{}")
     browser = {**sess, "decided_fbc": rec.get("fbc") or ""} if rows[0]["kind"] == "purchase" else {}
     try:
-        ud = tracking.build_order_event(order, rows[0]["kind"], browser).get("user_data") or {}
+        ud = tracking.build_order_event(order, rows[0]["kind"], browser, first_seen=False).get("user_data") or {}
     except Exception:
         return {}
     keys = rec.get("sent_keys") if isinstance(rec.get("sent_keys"), list) else sorted(k for k, v in ud.items() if v)
