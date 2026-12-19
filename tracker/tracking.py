@@ -388,8 +388,31 @@ def _note_attrs(order: dict) -> dict:
 
 
 def _order_browser(order: dict) -> tuple[str, str]:
-    return (_s(order.get("browser_ip"), 64),
+    # An EasySell order has no browser_ip; the buyer's address is on it as the "IP Address" note attribute.
+    return (_s(order.get("browser_ip"), 64) or _s(attribution.easysell_ip(order), 64),
             _s(_dict(order.get("client_details")).get("user_agent"), 400))
+
+
+EASYSELL_SESSION_HOURS = 3          # an EasySell order's browser was seen on the page this long before it
+
+
+def easysell_session(order: dict) -> tuple[dict, str]:
+    """The browser behind an EasySell COD order, which has no checkout token: the one that arrived on the
+    ad click its page link carries, else (a returning buyer whose link lost the click) the one seen from the
+    buyer's IP address on the same product page just before the order. An IP is shared, so it never counts
+    without the page."""
+    url = attribution.easysell_url(order)
+    found = db.find_session_by_click(attribution.fbclid_of(url)) if url else None
+    if found:
+        return found, "easysell_click"
+    ip, _ = _order_browser(order)
+    path = urlparse(url).path.rstrip("/") if url else ""
+    if ip and path:
+        since = (_parse_time(order.get("created_at")) or time.time()) - EASYSELL_SESSION_HOURS * 3600
+        for cand in db.find_sessions_by_ip(ip, since):
+            if urlparse(cand.get("landing_url") or "").path.rstrip("/") == path:
+                return cand, "easysell_ip"
+    return {}, "none"
 
 
 def match_session(order: dict) -> tuple[dict, str]:
@@ -398,10 +421,14 @@ def match_session(order: dict) -> tuple[dict, str]:
     if sess:
         return sess, "checkout_token"
     attrs = _note_attrs(order)
-    if attrs.get("fbp") or attrs.get("fbc"):
-        found = db.find_session_by_fbp(attrs.get("fbp", "")) if attrs.get("fbp") else None
+    found = db.find_session_by_fbp(attrs.get("fbp", "")) if attrs.get("fbp") else None
+    if found:
+        return found, "note_attributes"
+    if attribution.is_easysell(order):          # the Iraq COD form: no token, the page link and IP identify it
+        found, how = easysell_session(order)
         if found:
-            return found, "note_attributes"
+            return found, how
+    if attrs.get("fbp") or attrs.get("fbc"):
         return {"client_id": "", "fbp": attrs.get("fbp", ""), "fbc": attrs.get("fbc", "")}, "note_attributes"
     # An email alone can be claimed by anyone posting to /collect, so a session
     # only counts when Shopify's own record of the buyer's browser backs it up.
@@ -421,7 +448,7 @@ def fbc_from_landing_site(order: dict) -> str:
     the buyer's FIRST landing page, so attribution.resolve uses it only when
     nothing else exists (rule d), and with its real time whenever that is known."""
     try:
-        query = parse_qs(urlparse(order.get("landing_site") or "").query)
+        query = parse_qs(urlparse(attribution.order_landing(order)).query)
     except (TypeError, ValueError):
         return ""
     fbclid = (query.get("fbclid") or [""])[0]
@@ -532,7 +559,7 @@ def build_order_event(order: dict, kind: str, sess: dict, first_seen: bool = Tru
     }
     if action_source == "website":
         source_url = sess.get("landing_url") or (
-            urljoin(config.STORE_URL + "/", (order.get("landing_site") or "").lstrip("/"))
+            urljoin(config.STORE_URL + "/", attribution.order_landing(order).lstrip("/"))
             if config.STORE_URL else "")
         if source_url:
             event["event_source_url"] = source_url

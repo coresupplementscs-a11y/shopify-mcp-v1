@@ -731,6 +731,53 @@ def note_attributes(order: dict) -> dict:
             for a in (order.get("note_attributes") or []) if isinstance(a, dict)}
 
 
+# --- EasySell COD form orders (the Iraq product pages) ---------------------------------
+# The buyer orders on the product page through the EasySell COD Form app, which creates the order
+# itself: no checkout token, no landing_site, no customer journey. What it writes on the order is
+# the page's own link as the note attribute `full_url` (utm tags, ad ids and fbclid all in it), the
+# buyer's address as `IP Address`, and any cart attribute the page set (fbp, fbc, from its cart).
+EASYSELL_TAG = "easysell_cod_form"
+EASYSELL_URL_MAX = 2000                # full_url holds a whole ad link, fbclid last: never cut at 300
+
+
+def _attribute(order: dict, name: str, limit: int) -> str:
+    for a in (order.get("note_attributes") or []):
+        if isinstance(a, dict) and str(a.get("name") or "").strip() == name:
+            return str(a.get("value") or "").strip()[:limit]
+    return ""
+
+
+def easysell_url(order: dict) -> str:
+    """The product page link an EasySell order was placed on, or '' for any other order."""
+    url = _attribute(order, "full_url", EASYSELL_URL_MAX)
+    return url if url.startswith(("https://", "http://")) else ""
+
+
+def is_easysell(order: dict) -> bool:
+    raw = order.get("tags")
+    tags = raw if isinstance(raw, (list, tuple)) else str(raw or "").split(",")
+    return EASYSELL_TAG in {str(t).strip().lower() for t in tags} or bool(easysell_url(order))
+
+
+def easysell_ip(order: dict) -> str:
+    """The buyer's IP address as EasySell wrote it on the order ('' for any other order)."""
+    return _attribute(order, "IP Address", 64) if is_easysell(order) else ""
+
+
+def order_landing(order: dict) -> str:
+    """The page the buyer arrived on: Shopify's landing_site, else the link an EasySell order was placed on."""
+    return str(order.get("landing_site") or "") or (easysell_url(order) if is_easysell(order) else "")
+
+
+def with_landing_site(order: dict) -> dict:
+    """The order with its landing_site filled from the EasySell page link when Shopify has none, so every
+    rule that reads landing_site (the ad ids, the fbclid, the first visit) reads it. Other orders unchanged."""
+    if order.get("landing_site") or not is_easysell(order):
+        return order
+    url = easysell_url(order)
+    return {**order, "landing_site": url} if url else order
+
+
 def _note_candidate(order: dict) -> Optional[dict]:
     """The last click the old tracker wrote on the order, when it was a Meta ad."""
     attrs = note_attributes(order)
@@ -1016,6 +1063,7 @@ def resolve(order: dict, sess: Optional[dict] = None, journey: Optional[dict] = 
     `sess` is the buyer's storefront session (or {}), `journey` Shopify's
     customerJourneySummary for the order (or None), `catalog` the Meta ads
     names are matched against (meta_ads.ad_catalog)."""
+    order = with_landing_site(order)
     order_ts = order_time(order)
     window = config.ATTRIBUTION_WINDOW_DAYS * 86400
     sess = sess if isinstance(sess, dict) else {}

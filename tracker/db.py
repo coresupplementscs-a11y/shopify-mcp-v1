@@ -517,6 +517,32 @@ def find_session_by_fbp(fbp: str) -> Optional[dict]:
         return dict(row) if row else None
 
 
+def find_session_by_click(fbclid: str) -> Optional[dict]:
+    """The browser that arrived on this Meta ad click: the click is its current fbc (fb.1.<ms>.<fbclid>)
+    or one in its click history (stored as a fingerprint, attribution.click_key). The most recently seen
+    browser when several share one."""
+    if not fbclid:
+        return None
+    tail = "." + fbclid
+    key = attribution.click_key(fbclid)
+    with _lock:
+        row = _c().execute(
+            "SELECT * FROM sessions WHERE (fbc IS NOT NULL AND length(fbc)>? AND substr(fbc, -?)=?) "
+            "OR instr(COALESCE(ad_history,''), ?)>0 ORDER BY last_seen DESC LIMIT 1",
+            (len(tail), len(tail), tail, '"click": "%s"' % key)).fetchone()
+        return dict(row) if row else None
+
+
+def find_sessions_by_ip(ip: str, since: float) -> list[dict]:
+    """Browsers seen from this IP address since `since`, newest first (at most 20). An IP is shared
+    (a mobile carrier gives one to many phones): the caller must corroborate one before trusting it."""
+    if not ip:
+        return []
+    with _lock:
+        return _rows(_c().execute(
+            "SELECT * FROM sessions WHERE ip=? AND last_seen>=? ORDER BY last_seen DESC LIMIT 20", (ip, since)))
+
+
 def find_sessions_by_email(email: str, since: float) -> list[dict]:
     """All recent sessions claiming this email, newest first. The caller must
     corroborate one with data the pixel cannot forge before trusting it."""
