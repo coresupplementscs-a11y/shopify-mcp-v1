@@ -5006,3 +5006,49 @@ def test_a_sale_meta_agrees_with_carries_neither_pick_nor_says(monkeypatch):
 ])
 def test_has_real_click_classes_every_source(credit, real):
     assert hub.has_real_click(credit) is real
+
+
+def _campaigns_request():
+    from starlette.requests import Request
+    return Request({"type": "http", "method": "GET", "path": "/hub/api/campaigns", "headers": [],
+                    "query_string": b"range=today"})
+
+
+def _stub_campaign_table(monkeypatch, ids):
+    import meta_ads
+    seen = []
+
+    async def level_table(level, parent, since, until):
+        seen.append(level)
+        return {"connected": True, "rows": [{"id": i, "name": f"c{i}", "on": True, "delivery": "Active", "spend": 10.0, "currency": "USD",
+                                          **{k: 0 for k in ("impressions", "unique_link_clicks", "link_clicks", "add_to_carts",
+                                                            "checkouts", "results", "conversion_value")}} for i in ids]}
+
+    async def creatives(request):
+        return {"campaigns": []}
+    monkeypatch.setattr(meta_ads, "level_table", level_table)
+    monkeypatch.setattr(hub, "api_creatives", creatives)
+    return seen
+
+
+def test_hidden_campaigns_are_dropped_from_the_campaign_table(monkeypatch):
+    # Dec 20 2026: old QC1 Top 5 / WW / graveyard campaigns no longer list; rows and totals both exclude them.
+    keep = "120251183489780610"
+    ids = ["120251302984370610", "120251893885270610", "120251895809890610", keep]
+    _stub_campaign_table(monkeypatch, ids)
+    monkeypatch.setattr(config, "HIDDEN_CAMPAIGN_IDS", {"120251302984370610", "120251893885270610", "120251895809890610"})
+    out = asyncio.run(hub.api_campaigns(_campaigns_request()))
+    assert [r["id"] for r in out["rows"]] == [keep]
+    assert out["totals"]["spend"] == 10.0
+
+
+def test_hidden_campaign_ids_default_and_env_override(monkeypatch):
+    import importlib
+    monkeypatch.delenv("HIDDEN_CAMPAIGN_IDS", raising=False)
+    importlib.reload(config)
+    assert config.HIDDEN_CAMPAIGN_IDS == {"120251302984370610", "120251893885270610", "120251895809890610"}
+    monkeypatch.setenv("HIDDEN_CAMPAIGN_IDS", " 111 , 222 ")
+    importlib.reload(config)
+    assert config.HIDDEN_CAMPAIGN_IDS == {"111", "222"}
+    monkeypatch.delenv("HIDDEN_CAMPAIGN_IDS")
+    importlib.reload(config)

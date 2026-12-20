@@ -170,6 +170,11 @@ STORE_TIMEZONE = _env("STORE_TIMEZONE", "America/New_York")
 META_ADS_TOKEN = _env("META_ADS_TOKEN")
 META_AD_ACCOUNT_IDS = [a.strip().removeprefix("act_") for a in _env("META_AD_ACCOUNT_IDS").split(",")
                        if a.strip()]
+# (Dec 20 2026) Marwan: campaigns hidden from the hub's campaign table; old QC1 Top 5 / WW / graveyard.
+# Env HIDDEN_CAMPAIGN_IDS (comma separated) overrides; empty or unset = these three.
+_DEFAULT_HIDDEN_CAMPAIGN_IDS = "120251302984370610,120251893885270610,120251895809890610"
+HIDDEN_CAMPAIGN_IDS = {c.strip() for c in (_env("HIDDEN_CAMPAIGN_IDS") or _DEFAULT_HIDDEN_CAMPAIGN_IDS).split(",")
+                       if c.strip()}
 # (Oct 25 2026) QC1 (QC portfolio) is Core's main ad account: Core's tabs read it, in place of
 # "leggings" (1537379363921450, disabled), which moved to the tab of its own in Evoria's place.
 # The two never mix, like Evoria: the side account's spend and the sales its ads got show in its

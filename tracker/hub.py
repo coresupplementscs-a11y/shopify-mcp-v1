@@ -2874,6 +2874,8 @@ async def api_campaigns(request: Request) -> dict:
         line = _req_line(request)
         rows = [r for r in rows if _line_of_campaign(r.get("name") or r.get("campaign_name"),
                                                      r.get("id") or r.get("campaign_id")) == line]
+    if level == "campaign" and config.HIDDEN_CAMPAIGN_IDS:       # Dec 20 2026: old campaigns Marwan hid
+        rows = [r for r in rows if str(r.get("id") or r.get("campaign_id") or "") not in config.HIDDEN_CAMPAIGN_IDS]
     built = campaign_rows(rows)
     # Our numbers first: the store sales the Creatives tab credits (same rules, same range), every ad listed.
     try:
