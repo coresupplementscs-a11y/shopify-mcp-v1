@@ -37,6 +37,13 @@ PIXEL_TO_META = {
     "product_added_to_cart": "AddToCart",
     "checkout_started": "InitiateCheckout",
     "payment_info_submitted": "AddPaymentInfo",
+    # Dec 20 2026 (Marwan: "We want to see the add to carts"): the Iraq product pages sell through the EasySell COD
+    # form, which creates the order itself, so Shopify never fires product_added_to_cart / checkout_started there.
+    # The theme publishes these two custom events (snippets/core-cod-events.liquid): the form opened (its first
+    # field focus) and the order button tapped. They are the same steps for Meta, so they go through every rule
+    # AddToCart and InitiateCheckout already have (repeat window, hold, stand-in, funnel).
+    "core_cod_form_opened": "AddToCart",
+    "core_cod_form_submitted": "InitiateCheckout",
     # Enrichment only: they carry contact details / the checkout token.
     "checkout_contact_info_submitted": None,
     "checkout_address_info_submitted": None,

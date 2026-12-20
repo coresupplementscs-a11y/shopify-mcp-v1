@@ -66,8 +66,26 @@ function checkoutInfo(c) {
   };
 }
 
-function customData(name, data) {
+// The Iraq product pages sell through the EasySell COD form, which creates the order itself, so Shopify's own
+// product_added_to_cart / checkout_started never fire there. The theme (snippets/core-cod-events.liquid)
+// publishes these two with Shopify.analytics.publish(name, payload); the payload arrives as event.customData.
+function codData(c) {
+  c = c || {};
+  const price = Number(c.price);
+  const quantity = Number(c.quantity) || 1;
+  const hasPrice = isFinite(price) && c.price !== "" && c.price != null;
+  return {
+    value: hasPrice ? Math.round(price * quantity * 100) / 100 : undefined,
+    currency: c.currency,
+    items: [{ product_id: c.product_id, variant_id: c.variant_id, price: hasPrice ? price : undefined, quantity }],
+  };
+}
+
+function customData(name, data, custom) {
   switch (name) {
+    case "core_cod_form_opened":
+    case "core_cod_form_submitted":
+      return codData(custom);
     case "product_viewed": {
       const v = data.productVariant;
       return { value: money(v && v.price), currency: v && v.price && v.price.currencyCode,
@@ -117,7 +135,7 @@ async function track(event) {
       customer: { id: customer.id, email: customer.email, phone: customer.phone,
                   first_name: customer.firstName, last_name: customer.lastName },
       checkout: checkoutInfo(data.checkout),
-      custom: customData(event.name, data),
+      custom: customData(event.name, data, event.customData),
     };
     await fetch(ENDPOINT, {
       method: "POST",
@@ -136,6 +154,8 @@ analytics.subscribe("product_viewed", track);
 analytics.subscribe("search_submitted", track);
 analytics.subscribe("product_added_to_cart", track);
 analytics.subscribe("checkout_started", track);
+analytics.subscribe("core_cod_form_opened", track);
+analytics.subscribe("core_cod_form_submitted", track);
 analytics.subscribe("checkout_contact_info_submitted", track);
 analytics.subscribe("checkout_address_info_submitted", track);
 analytics.subscribe("checkout_shipping_info_submitted", track);
