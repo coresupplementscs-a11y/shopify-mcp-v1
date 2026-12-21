@@ -170,9 +170,10 @@ STORE_TIMEZONE = _env("STORE_TIMEZONE", "America/New_York")
 META_ADS_TOKEN = _env("META_ADS_TOKEN")
 META_AD_ACCOUNT_IDS = [a.strip().removeprefix("act_") for a in _env("META_AD_ACCOUNT_IDS").split(",")
                        if a.strip()]
-# (Dec 20 2026) Marwan: campaigns hidden from the hub's campaign table; old QC1 Top 5 / WW / graveyard.
-# Env HIDDEN_CAMPAIGN_IDS (comma separated) overrides; empty or unset = these three.
-_DEFAULT_HIDDEN_CAMPAIGN_IDS = "120251302984370610,120251893885270610,120251895809890610"
+# (Dec 20 2026) Marwan, Dec 20 2026: the campaigns table shows only Top 5, WW, Face Tightener Iraq and organs.
+# Env HIDDEN_CAMPAIGN_IDS (comma separated) overrides; empty or unset = these seven.
+_DEFAULT_HIDDEN_CAMPAIGN_IDS = ("120251302984370610,120251893885270610,120251895809890610,"
+                                "120255379080070769,120255346374090769,120251885249660610,120255536580690769")
 HIDDEN_CAMPAIGN_IDS = {c.strip() for c in (_env("HIDDEN_CAMPAIGN_IDS") or _DEFAULT_HIDDEN_CAMPAIGN_IDS).split(",")
                        if c.strip()}
 # (Oct 25 2026) QC1 (QC portfolio) is Core's main ad account: Core's tabs read it, in place of
