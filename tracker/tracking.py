@@ -1131,6 +1131,12 @@ def is_repeat(event: dict, client_id: str) -> bool:
     return False
 
 
+def release_claim(event: dict, client_id: str) -> None:
+    """A send that didn't arrive (it failed, or never left) starts no repeat block: the browser's next
+    add to cart or checkout goes. A later success is on record, where is_repeat reads it."""
+    _claims.pop((db.DB_PATH, event.get("event_name"), str(client_id)), None)
+
+
 # Free gifts: products the store adds at no charge (Kaching's Swimmer Rebuild App,
 # 90 Days To Pregnancy, the Conception Program, the Testosterone packs). Learned
 # from the last GIFT_DAYS of orders: a product that was in orders but never paid
@@ -1213,14 +1219,18 @@ async def _send_held(row: dict, identity: Optional[dict]) -> bool:
     if not db.claim_held(row["id"]):
         return False                              # already on its way
     event = _with_identity(row["payload"], identity or {})
+    delivered = False
     for pixel in meta_capi.destinations():
         try:
             await meta_capi.send_event(event, source="released", attempts=2, pixel=pixel,
                                        client_id=row.get("client_id") or "")
+            delivered = delivered or pixel["pixel_id"] == config.META_PIXEL_ID
         except meta_capi.MetaError:
             pass                                  # recorded as failed, like any storefront event
         except Exception:
             log.exception("held event send to %s crashed", pixel["pixel_id"])
+    if not delivered:
+        release_claim(event, row.get("client_id") or "")
     return True
 
 
@@ -1286,6 +1296,17 @@ async def send_pixel_event(event: dict, client_id: str = "") -> None:
     if repeat:
         db.record_event(event["event_name"], event["event_id"], "pixel", "repeat", event, client_id=client_id)
         return
+    delivered = False
+    try:
+        delivered = await _send_or_hold(event, client_id)
+    finally:
+        if not delivered:                         # only a send that arrived (or is held) starts the repeat block
+            release_claim(event, client_id)
+
+
+async def _send_or_hold(event: dict, client_id: str) -> bool:
+    """Send a storefront event, or hold it for the shopper's email. True when the main dataset accepted
+    it or it is waiting to go."""
     try:
         hold = event.get("event_name") in HOLD_EVENTS and bool(client_id) and needs_identity(db.get_session(client_id))
     except Exception:                             # never a reason to lose a real event
@@ -1298,14 +1319,17 @@ async def send_pixel_event(event: dict, client_id: str = "") -> None:
             log.exception("stand-in add to cart crashed")
     if hold:
         db.record_event(event["event_name"], event["event_id"], "pixel", "held", event, client_id=client_id)
-        return
+        return True
+    delivered = False
     for pixel in meta_capi.destinations():
         try:
             await meta_capi.send_event(event, source="pixel", attempts=2, pixel=pixel, client_id=client_id)
+            delivered = delivered or pixel["pixel_id"] == config.META_PIXEL_ID
         except meta_capi.MetaError:
             pass                                  # recorded as failed; reported in /report
         except Exception:                         # never let a background send crash the loop
             log.exception("pixel event send to %s crashed", pixel["pixel_id"])
+    return delivered
 
 
 # Dec 10 2026 (Marwan: "no ATC logging"): a landing page that links straight to checkout (untamed.getcoresupps.com) skips every store page, so no browser AddToCart fires; the checkout stands in for it.

@@ -653,12 +653,17 @@ def pixel_checkout_seen(client_ids: list[str], checkout_token: str, since: float
 def recent_pixel_sends(event_name: str, client_id: str, since: float) -> list[dict]:
     """The storefront events of this name this browser sent to the main
     dataset since `since` (or holds to send: tracking.HOLD_EVENTS), newest
-    first, payload decoded."""
+    first, payload decoded. A released one whose send failed never went."""
     with _lock:
         rows = _rows(_c().execute(
-            "SELECT payload, created_at FROM events WHERE pixel_id=? AND created_at>=? AND event_name=? "
-            "AND source='pixel' AND status IN ('sent','held','released') AND client_id=? "
-            "ORDER BY created_at DESC LIMIT 20",
+            "SELECT e.payload, e.created_at FROM events e WHERE e.pixel_id=? AND e.created_at>=? AND e.event_name=? "
+            "AND e.source IN ('pixel','pixel-retry') AND e.status IN ('sent','held','released') AND e.client_id=? "
+            "AND NOT (e.status='released' "
+            "AND EXISTS (SELECT 1 FROM events f WHERE f.pixel_id=e.pixel_id AND f.event_name=e.event_name "
+            "AND f.event_id=e.event_id AND f.status='failed') "
+            "AND NOT EXISTS (SELECT 1 FROM events s WHERE s.pixel_id=e.pixel_id AND s.event_name=e.event_name "
+            "AND s.event_id=e.event_id AND s.status='sent')) "
+            "ORDER BY e.created_at DESC LIMIT 20",
             (config.META_PIXEL_ID, since, event_name, str(client_id))))
     for r in rows:
         try:
