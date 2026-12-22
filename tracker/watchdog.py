@@ -328,6 +328,15 @@ def _stand_in_check(now: float) -> dict:
               f"(see \"Ad links name their ad\"). New ads: leave ?fbclid={value} out of the website URL.")
 
 
+def _link_tag_check(now: float) -> dict:
+    """How often Facebook puts its own tag where the click ID belongs, and how often the click survived."""
+    total, kept = db.tag_visits(now - 86400)
+    return _c("link_tags", "Facebook link tags", "ok",
+              f"{total} visits in 24 h came with a Facebook tag instead of a click ID; a real ad click was "
+              f"kept on {kept} of them." if total else
+              "No visit in 24 h came with a Facebook tag instead of a click ID.")
+
+
 DISK_WARN_FREE = 0.25                # the database volume's free share that is a warning...
 DISK_FAIL_FREE = 0.10                # ...and a failure: the tracker stops saving when the volume is full
 
@@ -672,6 +681,7 @@ async def run_checks() -> list[dict]:
 
     checks.append(_stripped_check(now))
     checks.append(_stand_in_check(now))
+    checks.append(_link_tag_check(now))
     links = await _ad_links_check()
     if links:
         checks.append(links)

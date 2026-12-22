@@ -201,9 +201,8 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
     fbclid = attribution.fbclid_of(p.get("url"))
     # The Facebook browser's link tag, or a placeholder, where the click id belongs: no click.
     junk = attribution.junk_click_url(p.get("url"))
+    tag = fbclid if junk and attribution.link_tag(fbclid) and not attribution.stand_in(fbclid) else ""
     if junk:
-        if attribution.link_tag(fbclid) and not attribution.stand_in(fbclid):
-            db.note_tag_visit(client_id, fbclid)    # a COD order's page link can hold only this tag
         fbclid = ""
     organic = attribution.organic_fbclid(p.get("url"))
     if organic and not attribution.organic_click(organic):
@@ -243,6 +242,8 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
         if click:
             db.set_session_click(client_id, click)
             sess["fbc"] = click
+    if tag:   # a COD order's page link can hold only this tag; the overview counts how often a click was kept
+        db.note_tag_visit(client_id, tag, kept=attribution.real_ad_click(sess.get("fbc")))
     meta_name = PIXEL_TO_META[name]
     if not meta_name:
         return None

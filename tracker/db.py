@@ -545,7 +545,7 @@ def find_session_by_click(fbclid: str) -> Optional[dict]:
 TAG_VISIT_PREFIX = "tagvisit:"                  # meta_kv: tagvisit:<tag fingerprint>:<client id>
 
 
-def note_tag_visit(client_id: str, tag: str) -> None:
+def note_tag_visit(client_id: str, tag: str, kept: bool = False) -> None:
     """Remember that a browser arrived on a link holding this Facebook link tag."""
     key = f"{TAG_VISIT_PREFIX}{attribution.click_key(tag)}:{client_id}"
     try:
@@ -553,7 +553,18 @@ def note_tag_visit(client_id: str, tag: str) -> None:
     except ValueError:
         rec = {}
     rec["at"] = time.time()
+    rec["kept"] = bool(kept or rec.get("kept"))
     kv_set(key, json.dumps(rec))
+
+
+def tag_visits(since: float) -> tuple[int, int]:
+    """(Visits that arrived with a Facebook link tag since `since`, those on which a real click was kept).
+    A visit is one browser on one tag."""
+    with _lock:
+        row = _c().execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(json_extract(value, '$.kept')), 0) AS kept FROM meta_kv "
+            "WHERE key LIKE ? AND json_extract(value, '$.at') >= ?", (TAG_VISIT_PREFIX + "%", since)).fetchone()
+    return int(row["n"]), int(row["kept"])
 
 
 def find_session_by_tag(tag: str) -> Optional[dict]:
