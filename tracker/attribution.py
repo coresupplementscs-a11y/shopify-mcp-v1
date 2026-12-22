@@ -255,6 +255,16 @@ def link_tag(click: Any) -> bool:
     return bool(LINK_TAG.fullmatch(str(click or "").strip()))
 
 
+def junk_click(fbclid: Any) -> bool:
+    """Whether a value in the fbclid slot is no click at all: a link tag or a stand-in."""
+    return bool(str(fbclid or "").strip()) and (stand_in(fbclid) or link_tag(fbclid))
+
+
+def junk_click_url(url: Any) -> bool:
+    """Whether a URL's fbclid is a link tag or a stand-in (fbclid=fbclid)."""
+    return junk_click(_query(url).get("fbclid", ""))
+
+
 def real_fbc(fbc: Any) -> str:
     """An fbc as it may go to Meta: '' when its click id is a stand-in or the
     Facebook browser's link tag, since Meta can't match it and flags the value."""
@@ -263,6 +273,12 @@ def real_fbc(fbc: Any) -> str:
         return ""
     click = fbc_fbclid(fbc) or fbc.rsplit(".", 1)[-1]
     return "" if stand_in(click) or link_tag(click) else fbc
+
+
+def real_ad_click(fbc: Any) -> bool:
+    """Whether an fbc on record is a real ad's click (an organic bio link's isn't)."""
+    fbc = real_fbc(fbc)
+    return bool(fbc) and not organic_click(fbc_fbclid(fbc))
 
 
 def click_time(fbc: Any) -> Optional[float]:
@@ -660,7 +676,10 @@ def identify(ad: dict, catalog: Optional[list]) -> dict:
 # --- candidates ---------------------------------------------------------------------
 
 def _cand(source: str, at: Optional[float], ad: dict, fbclid: str = "", fbc: str = "") -> dict:
-    return {"source": source, "at": at, "ad": ad, "fbclid": fbclid,
+    junk = junk_click(fbclid)                       # a link tag or a stand-in is no click id
+    if junk:
+        fbclid = fbc = ""
+    return {"source": source, "at": at, "ad": ad, "fbclid": fbclid, "junk": junk,
             "fbc": fbc or (make_fbc(fbclid, at) if fbclid and at is not None else "")}
 
 
@@ -723,7 +742,9 @@ def _journey_candidate(visit: Any) -> Optional[dict]:
         return None
     params = {**tags, **params}
     at = parse_time(visit.get("occurredAt"))
-    return _cand("shopify_last_visit", at, _ad_from_params(params), fbclid_of(url))
+    c = _cand("shopify_last_visit", at, _ad_from_params(params), fbclid_of(url))
+    c["junk"] = junk_click_url(url)
+    return c
 
 
 def note_attributes(order: dict) -> dict:
@@ -1076,6 +1097,11 @@ def resolve(order: dict, sess: Optional[dict] = None, journey: Optional[dict] = 
         return c["at"] is not None and order_ts - window <= c["at"] <= order_ts + CLOCK_SKEW
     timed = sorted((c for c in cands if in_window(c)), key=lambda c: (-c["at"], SOURCE_RANK[c["source"]]))
     untimed = [c for c in cands if c["at"] is None]
+    # A tagged or stand-in link opened after a real click never takes the sale from
+    # that click's ad. A click that names no ad leaves the tagged link's names in place.
+    real = next((c for c in timed if c["fbclid"]), None)
+    if real and (real["ad"].get("ad_id") or any(real["ad"].get("pair") or ())):
+        timed = [c for c in timed if not (c["junk"] and c["at"] >= real["at"])]
     # A click known to come before the sale, even one older than the window:
     # the first landing page came before it, so it is at least that old.
     before_sale = any(c["at"] is not None and c["at"] <= order_ts + CLOCK_SKEW for c in cands)

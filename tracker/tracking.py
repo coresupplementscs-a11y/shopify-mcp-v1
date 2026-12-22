@@ -198,6 +198,12 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
     # click history, for assists. The page it came through (lp) rides along.
     ad = attribution.ad_params_from_url(p.get("url"))
     fbclid = attribution.fbclid_of(p.get("url"))
+    # The Facebook browser's link tag, or a placeholder, where the click id belongs: no click.
+    junk = attribution.junk_click_url(p.get("url"))
+    if junk:
+        if attribution.link_tag(fbclid) and not attribution.stand_in(fbclid):
+            db.note_tag_visit(client_id, fbclid)    # a COD order's page link can hold only this tag
+        fbclid = ""
     organic = attribution.organic_fbclid(p.get("url"))
     if organic and not attribution.organic_click(organic):
         db.kv_set("organic_click:" + attribution.click_key(organic), str(int(time.time())))
@@ -210,7 +216,7 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
         ref = attribution.referrer_host(p.get("ref"))
         if ref:
             ad["ref"] = ref                         # the site that sent the shopper, host only
-        arrival = {"params": ad, "fbclid": fbclid, "at": time.time()}
+        arrival = {"params": ad, "fbclid": fbclid, "at": time.time(), "junk": junk}
     sess = db.upsert_session(
         client_id,
         # A link carrying its own fbclid is the truth about this click; the
@@ -409,7 +415,10 @@ def easysell_session(order: dict) -> tuple[dict, str]:
     buyer's IP address on the same product page just before the order. An IP is shared, so it never counts
     without the page."""
     url = attribution.easysell_url(order)
-    found = db.find_session_by_click(attribution.fbclid_of(url)) if url else None
+    fbclid = attribution.fbclid_of(url) if url else ""
+    found = db.find_session_by_click(fbclid) if url else None
+    if not found and attribution.link_tag(fbclid):
+        found = db.find_session_by_tag(fbclid)
     if found:
         return found, "easysell_click"
     ip, _ = _order_browser(order)

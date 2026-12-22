@@ -388,6 +388,9 @@ def upsert_session(client_id: str, *, ad_visit: Optional[dict] = None, arrival: 
             # a click seen before keeps the moment it first arrived.
             incoming = attribution.make_fbc(attribution.fbc_fbclid(incoming), seen)
         cur["fbc"] = attribution.newer_fbc(cur.get("fbc"), incoming) or None
+        # A tagged or stand-in link never touches the click or the ad of a browser that has a real one.
+        if arrival and arrival.get("junk") and row and attribution.real_ad_click(row["fbc"]):
+            arrival = None
         if arrival:
             # Every arrival to the millisecond, like the fbc one may carry, so
             # two arrivals always compare in the order they came.
@@ -531,6 +534,29 @@ def find_session_by_click(fbclid: str) -> Optional[dict]:
             "OR instr(COALESCE(ad_history,''), ?)>0 ORDER BY last_seen DESC LIMIT 1",
             (len(tail), len(tail), tail, '"click": "%s"' % key)).fetchone()
         return dict(row) if row else None
+
+
+TAG_VISIT_PREFIX = "tagvisit:"                  # meta_kv: tagvisit:<tag fingerprint>:<client id>
+
+
+def note_tag_visit(client_id: str, tag: str) -> None:
+    """Remember that a browser arrived on a link holding this Facebook link tag."""
+    key = f"{TAG_VISIT_PREFIX}{attribution.click_key(tag)}:{client_id}"
+    try:
+        rec = json.loads(kv_get(key) or "{}")
+    except ValueError:
+        rec = {}
+    rec["at"] = time.time()
+    kv_set(key, json.dumps(rec))
+
+
+def find_session_by_tag(tag: str) -> Optional[dict]:
+    """The browser that last arrived on a link holding this Facebook link tag."""
+    prefix = f"{TAG_VISIT_PREFIX}{attribution.click_key(tag)}:"
+    with _lock:
+        row = _c().execute("SELECT key FROM meta_kv WHERE key LIKE ? ORDER BY json_extract(value, '$.at') DESC LIMIT 1",
+                           (prefix + "%",)).fetchone()
+    return get_session(row["key"][len(prefix):]) if row else None
 
 
 def find_sessions_by_ip(ip: str, since: float) -> list[dict]:
@@ -1512,6 +1538,8 @@ def prune(now: float, session_days: int, pixel_event_days: int, order_days: int)
         n_ord_ev = c.execute("DELETE FROM events WHERE order_id IS NOT NULL AND created_at < ?",
                              (now - order_days * day,)).rowcount
         n_ord = c.execute("DELETE FROM orders WHERE received_at < ?", (now - order_days * day,)).rowcount
+        c.execute("DELETE FROM meta_kv WHERE key LIKE ? AND json_extract(value, '$.at') < ?",
+                  (TAG_VISIT_PREFIX + "%", now - session_days * day))
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return {"sessions": n_sess, "pixel_events": n_pix, "order_events": n_ord_ev, "orders": n_ord}
 
