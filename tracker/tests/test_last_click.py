@@ -103,7 +103,7 @@ def c3711(ts=None):
     return order(3711, ts or ny("16:23:44"), total_price="61.47", landing_site=landing(
         "/products/spermfuel", utm_source="fb", utm_medium="paid_social", utm_campaign="sperm",
         utm_content="B2 Statics", utm_term="MOF 3", campaign_id=SPERM, adset_id="120250787597660090",
-        ad_id=MOF3, placement="Facebook_Mobile_Feed", fbclid="FAKEclick3711aaa"))
+        ad_id=MOF3, fbclid="FAKEclick3711aaa"))
 
 
 def c3709(ts=None, click_ms=1790535102158):

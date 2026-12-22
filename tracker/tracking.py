@@ -221,14 +221,14 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
         client_id,
         # A link carrying its own fbclid is the truth about this click; the
         # cookie may still hold an older one.
-        fbp=fbp, fbc="" if fbclid else attribution.real_fbc(_s(p.get("fbc"), 300)), ip=_s(ip, 64),
+        fbp=fbp, fbc="" if fbclid else attribution.real_fbc(p.get("fbc")), ip=_s(ip, 64),
         user_agent=_s(user_agent, 400),
         checkout_token=_s(checkout.get("token"), 100),
         email=_s(contact.get("email"), 200),
         phone=_s(contact.get("phone"), 40),
         first_name=_s(contact.get("first_name"), 100),
         last_name=_s(contact.get("last_name"), 100),
-        landing_url=_s(p.get("url"), 1000) if name == "page_viewed" else "",
+        landing_url=_s(p.get("url"), attribution.CLICK_MAX) if name == "page_viewed" else "",
         email_click=_email_click(p.get("url")) if name == "page_viewed" else "",
         landing_fbp=attribution.landing_fbp_of(p.get("url")),      # the landing page's browser id (core_fbp)
         # The site that sent the shopper (host only), for the funnel: our landing
@@ -254,7 +254,7 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
         "event_time": _event_time(float(ts) / 1000 if isinstance(ts, (int, float)) and ts > 0 else None),
         "event_id": f"{meta_name}_{event_id}",
         "action_source": "website",
-        "event_source_url": _s(p.get("url"), 1000) or config.STORE_URL or None,
+        "event_source_url": _s(p.get("url"), attribution.CLICK_MAX) or config.STORE_URL or None,
         "user_data": session_user_data(sess, customer_id=_s(customer.get("id"), 64)),
     }
     custom_data = _clean_custom(custom)
@@ -469,6 +469,8 @@ def fbc_from_landing_site(order: dict) -> str:
     time. Only the fallback for callers without a decision: landing_site is
     the buyer's FIRST landing page, so attribution.resolve uses it only when
     nothing else exists (rule d), and with its real time whenever that is known."""
+    if attribution.cut_short(order.get("landing_site")):    # Shopify cut the fbclid: a stump is no click
+        return ""
     try:
         query = parse_qs(urlparse(attribution.order_landing(order)).query)
     except (TypeError, ValueError):

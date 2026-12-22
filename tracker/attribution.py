@@ -50,7 +50,9 @@ LISTICLE = "listicle"
 RESOLVER_VERSION = 6
 # A click stamped this much after the order (clocks differ) still came before it.
 CLOCK_SKEW = 30
-FBCLID_RE = re.compile(r"[A-Za-z0-9_-]{10,400}")
+# The longest click id we keep or send. A click id is never cut: one longer than this isn't sent at all.
+CLICK_MAX = 2000
+FBCLID_RE = re.compile(r"[A-Za-z0-9_-]{10,%d}" % CLICK_MAX)
 # A stand-in where Meta's click id belongs: typed into an ad's website URL
 # (?fbclid=fbclid, {{fbclid}}, {fbclid}) or written by a landing page script
 # that had none (undefined, null). Meta only adds its own fbclid to a link that
@@ -272,7 +274,7 @@ def real_fbc(fbc: Any) -> str:
     if not fbc:
         return ""
     click = fbc_fbclid(fbc) or fbc.rsplit(".", 1)[-1]
-    return "" if stand_in(click) or link_tag(click) else fbc
+    return "" if len(click) > CLICK_MAX or stand_in(click) or link_tag(click) else fbc
 
 
 def real_ad_click(fbc: Any) -> bool:
@@ -747,9 +749,17 @@ def _journey_candidate(visit: Any) -> Optional[dict]:
     return c
 
 
+CLICK_NOTES = ("fbc", "fbclid")     # order notes that are click ids: never cut (real_fbc and FBCLID_RE bound them)
+
+
 def note_attributes(order: dict) -> dict:
-    return {str(a.get("name") or "").strip()[:64]: str(a.get("value") or "").strip()[:300]
-            for a in (order.get("note_attributes") or []) if isinstance(a, dict)}
+    out = {}
+    for a in (order.get("note_attributes") or []):
+        if isinstance(a, dict):
+            name = str(a.get("name") or "").strip()[:64]
+            value = str(a.get("value") or "").strip()
+            out[name] = value if name in CLICK_NOTES else value[:300]
+    return out
 
 
 # --- EasySell COD form orders (the Iraq product pages) ---------------------------------
@@ -758,10 +768,9 @@ def note_attributes(order: dict) -> dict:
 # the page's own link as the note attribute `full_url` (utm tags, ad ids and fbclid all in it), the
 # buyer's address as `IP Address`, and any cart attribute the page set (fbp, fbc, from its cart).
 EASYSELL_TAG = "easysell_cod_form"
-EASYSELL_URL_MAX = 2000                # full_url holds a whole ad link, fbclid last: never cut at 300
 
 
-def _attribute(order: dict, name: str, limit: int) -> str:
+def _attribute(order: dict, name: str, limit: Optional[int]) -> str:
     for a in (order.get("note_attributes") or []):
         if isinstance(a, dict) and str(a.get("name") or "").strip() == name:
             return str(a.get("value") or "").strip()[:limit]
@@ -770,7 +779,7 @@ def _attribute(order: dict, name: str, limit: int) -> str:
 
 def easysell_url(order: dict) -> str:
     """The product page link an EasySell order was placed on, or '' for any other order."""
-    url = _attribute(order, "full_url", EASYSELL_URL_MAX)
+    url = _attribute(order, "full_url", None)       # a whole ad link, fbclid last: never cut
     return url if url.startswith(("https://", "http://")) else ""
 
 
@@ -838,6 +847,9 @@ def _first_visit(order: dict, journey: dict, sess: dict, cands: list[dict]) -> O
         return None
     c = _cand("first_visit_unverified", None, _ad_from_params(params), fbclid_of(url))
     c["cut"] = bool(c["fbclid"]) and cut_short(url)
+    # Shopify's own landing_site can be cut short: no fbc is ever built from what is left of its fbclid.
+    # (An EasySell order's page link is not Shopify's landing_site: it is whole.)
+    c["no_fbc"] = c["cut"] and bool(landing) and landing != easysell_url(order)
     c["from"] = "landing_site" if landing else "shopify_first_visit"
     fbclid = c["fbclid"]
     at = None
@@ -860,9 +872,10 @@ def _first_visit(order: dict, journey: dict, sess: dict, cands: list[dict]) -> O
         if x is not None:
             twin, at = twin or x, (at if at is not None else x["at"])
     if twin is not None and len(twin["fbclid"]) > len(fbclid):
-        c.update(fbclid=twin["fbclid"], cut=False)
+        c.update(fbclid=twin["fbclid"], cut=False, no_fbc=False)
     if at is not None:
-        c.update(source="first_visit", at=at, fbc=make_fbc(c["fbclid"], at) if c["fbclid"] else "")
+        c.update(source="first_visit", at=at,
+                 fbc=make_fbc(c["fbclid"], at) if c["fbclid"] and not c["no_fbc"] else "")
     return c
 
 
@@ -1130,12 +1143,13 @@ def resolve(order: dict, sess: Optional[dict] = None, journey: Optional[dict] = 
     # the window, else an older one with its real time (a match key; Meta
     # applies its own window). Never the first visit stamped "now" unless it won.
     fbc = ""
-    if winner and winner["fbclid"]:
+    if winner and winner["fbclid"] and not winner.get("no_fbc"):
         fbc = winner["fbc"] or make_fbc(winner["fbclid"], winner["at"] if winner["at"] is not None else order_ts)
     else:
         clicked = [c for c in timed if c["fbclid"]]
         older = sorted((c for c in [*cands, *([first] if first else [])]
-                        if c["fbclid"] and c["at"] is not None and c["at"] <= order_ts + CLOCK_SKEW),
+                        if c["fbclid"] and not c.get("no_fbc")
+                        and c["at"] is not None and c["at"] <= order_ts + CLOCK_SKEW),
                        key=lambda c: -c["at"])
         pick = clicked[0] if clicked else (older[0] if older else None)
         fbc = pick["fbc"] if pick else ""

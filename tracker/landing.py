@@ -100,7 +100,7 @@ def _cart_data(p: dict) -> dict:
 def _fbc(p: dict, url: str, now: float) -> str:
     """The browser's _fbc cookie, else one made from the page link's fbclid;
     never a stand-in or the Facebook browser's link tag."""
-    cookie = attribution.real_fbc(_s(p.get("fbc"), 300))
+    cookie = attribution.real_fbc(p.get("fbc"))       # never cut
     if cookie:
         return cookie
     click = attribution.fbclid_of(url)
@@ -119,10 +119,11 @@ def build_event(p: dict, ip: str, user_agent: str, now: Optional[float] = None) 
     event_id = _s(p.get("id"), 100)
     if not event_id:
         raise ValueError("missing event id")
-    url = _s(p.get("url"), 1000)
+    full = str(p.get("url") or "").strip()      # the fbclid is read from this, before any cutting
+    url = full[:attribution.CLICK_MAX]
     if not url.startswith("https://"):
         raise ValueError("missing page url")
-    if test_copy(url):
+    if test_copy(full):
         return None
     ts = p.get("ts")
     at = float(ts) / 1000 if isinstance(ts, (int, float)) and ts > 0 else now
@@ -137,7 +138,7 @@ def build_event(p: dict, ip: str, user_agent: str, now: Optional[float] = None) 
         # external_id = this page's browser id: the store's events carry the same one once the
         # visitor clicks through (attribution.landing_fbp_of), so Meta ties the two sites together.
         "user_data": meta_capi.build_user_data(ip=_s(ip, 64), user_agent=_s(user_agent, 400),
-                                               fbp=fbp, fbc=_fbc(p, url, now),
+                                               fbp=fbp, fbc=_fbc(p, full, now),
                                                external_ids=[fbp] if attribution.LANDING_FBP.fullmatch(fbp) else []),
     }
     if name not in NO_CUSTOM:

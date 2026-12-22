@@ -218,7 +218,8 @@ def ingest_pixel(p: dict, ip: str, user_agent: str) -> Optional[dict]:
     one we keep without sending). Raises ValueError on payloads we refuse."""
     init()
     name = _s(p.get("name"), 64)
-    url = _s(p.get("url"), 1000)
+    full = str(p.get("url") or "").strip()      # the fbclid is read from this, before any cutting
+    url = full[:attribution.CLICK_MAX]
     if _host(url) != STORE_HOST:
         raise ValueError("not an Evoria page")
     if name not in PIXEL_EVENTS:
@@ -230,11 +231,11 @@ def ingest_pixel(p: dict, ip: str, user_agent: str) -> Optional[dict]:
     now = time.time()
     cur = _session(client_id) or {"client_id": client_id, "first_seen": now, "views": 0, "carts": 0}
     fbp = _s(p.get("fbp"), 100) or cur.get("fbp") or ""
-    fbclid = attribution.fbclid_of(url)
-    fbc = attribution.real_fbc(_s(p.get("fbc"), 300)) or cur.get("fbc") or ""
+    fbclid = attribution.fbclid_of(full)
+    fbc = attribution.real_fbc(p.get("fbc")) or cur.get("fbc") or ""
     if fbclid and not attribution.stand_in(fbclid) and not attribution.link_tag(fbclid):
         fbc = attribution.make_fbc(fbclid, now)
-    ad = attribution.ad_params_from_url(url)
+    ad = attribution.ad_params_from_url(full)
     if ad and name == "page_viewed":
         ad = attribution.with_landing(ad)
         cur["ad_params"], cur["ad_seen_at"] = json.dumps(ad), now
@@ -411,7 +412,7 @@ def match_session(order: dict) -> dict:
 
 
 def _lasso_fbclid(order: dict) -> str:
-    v = _s(attribution.note_attributes(order).get("fbclid"), 400)
+    v = attribution.note_attributes(order).get("fbclid", "")
     return v if attribution.FBCLID_RE.fullmatch(v) else ""
 
 
