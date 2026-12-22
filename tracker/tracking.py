@@ -1441,16 +1441,18 @@ async def retry_timed_out(now: Optional[float] = None) -> int:
         pixel = pixels.get(row["pixel_id"])
         if not pixel or not row["payload"].get("event_name"):
             continue
+        # A landing page's, stand-in's or order's event keeps its source: the stand-in looks them up by it.
+        source = "pixel-retry" if row["source"] == "pixel" else row["source"]
         try:
-            await meta_capi.send_event(row["payload"], source="pixel-retry", attempts=1, pixel=pixel,
-                                       client_id=row.get("client_id") or "")
+            await meta_capi.send_event(row["payload"], source=source, attempts=1, pixel=pixel,
+                                       client_id=row.get("client_id") or "", order_id=row.get("order_id") or "")
             sent += 1
         except meta_capi.MetaError:
             pass                                  # recorded as failed again; tried later
         except Exception:
             log.exception("retry of %s crashed", row["event_id"])
     if sent:
-        log.info("Resent %d storefront event(s) that had timed out", sent)
+        log.info("Resent %d event(s) that had timed out", sent)
     return sent
 
 

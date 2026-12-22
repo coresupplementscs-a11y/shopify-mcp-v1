@@ -775,13 +775,18 @@ _NOT_RECOVERED = ("NOT (e.status='failed' AND EXISTS (SELECT 1 FROM events s WHE
 
 
 def timed_out_pixel_events(since: float, before: float, max_tries: int) -> list[dict]:
-    """Storefront events that never reached Meta because the connection failed (not
+    """Server events that never reached Meta because the connection failed (not
     because Meta refused them), not sent since, tried fewer than `max_tries` times:
-    one row per dataset and event, payload decoded, oldest first."""
+    one row per dataset and event, payload decoded, oldest first. Every kind the order
+    queue doesn't retry itself: storefront, landing page and quiz (/lp), released held
+    events, the checkout stand-in add to cart and the express checkout."""
     with _lock:
         rows = _rows(_c().execute(
-            "SELECT e.pixel_id, e.event_name, e.event_id, e.client_id, MAX(e.payload) AS payload, COUNT(*) AS tries "
-            "FROM events e WHERE e.source IN ('pixel','pixel-retry') AND e.status='failed' AND e.error LIKE 'network:%' "
+            "SELECT e.pixel_id, e.event_name, e.event_id, e.client_id, MAX(e.source) AS source, "
+            "MAX(e.order_id) AS order_id, MAX(e.payload) AS payload, COUNT(*) AS tries "
+            "FROM events e WHERE (e.source IN ('pixel','pixel-retry','landing','released','checkout') "
+            "OR (e.event_name='InitiateCheckout' AND e.order_id IS NOT NULL)) "
+            "AND e.status='failed' AND e.error LIKE 'network:%' "
             "AND e.created_at>=? AND e.created_at<? AND NOT EXISTS (SELECT 1 FROM events s WHERE s.pixel_id=e.pixel_id "
             "AND s.event_id=e.event_id AND s.status='sent') GROUP BY e.pixel_id, e.event_name, e.event_id, e.client_id "
             "HAVING COUNT(*) < ? ORDER BY MIN(e.created_at) LIMIT 50", (since, before, max_tries)))
