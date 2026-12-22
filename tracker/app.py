@@ -114,19 +114,30 @@ def _authorized(headers, query) -> bool:
     return bool(config.ADMIN_TOKEN) and hmac.compare_digest(token, config.ADMIN_TOKEN)
 
 
+def _ip(value: str) -> str:
+    """`value` as an IPv4 or IPv6 address, or "" when it isn't one (a %zone suffix isn't)."""
+    try:
+        return "" if "%" in value else str(ipaddress.ip_address(value))
+    except ValueError:
+        return ""
+
+
 def _client_ip(request: Request) -> str:
-    """The address our trusted proxy saw. Proxies append to X-Forwarded-For,
-    so the caller controls the leftmost entries; take the one TRUSTED_PROXY_HOPS
-    from the right and insist it is an IP address."""
+    """The visitor's address. On a public event address Cloudflare names it in
+    CF-Connecting-IP; no other address believes that header. Otherwise it is what
+    our trusted proxy saw: proxies append to X-Forwarded-For, so the caller
+    controls the leftmost entries; take the one TRUSTED_PROXY_HOPS from the right
+    and insist it is an IP address."""
+    if _on_public_host(request.scope):
+        visitor = _ip(request.headers.get("cf-connecting-ip", "").strip())
+        if visitor:
+            return visitor
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     if hops:
         cand = hops[-config.TRUSTED_PROXY_HOPS] if len(hops) >= config.TRUSTED_PROXY_HOPS else hops[0]
     else:
         cand = request.client.host if request.client else ""
-    try:
-        return str(ipaddress.ip_address(cand))
-    except ValueError:
-        return ""
+    return _ip(cand)
 
 
 _hits: dict[str, list[float]] = {}

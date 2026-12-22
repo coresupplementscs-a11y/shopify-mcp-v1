@@ -124,8 +124,9 @@ ALLOW_EPHEMERAL_DATA = _env("ALLOW_EPHEMERAL_DATA", "false").lower() == "true"
 LOG_LEVEL        = _env("LOG_LEVEL", "INFO").upper()
 if LOG_LEVEL not in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}:
     LOG_LEVEL = "INFO"
-# X-Forwarded-For hops appended by proxies we trust (Railway's edge = 1; set 2
-# if Cloudflare or another proxy is ever put in front).
+# X-Forwarded-For hops appended by proxies we trust (Railway's edge = 1). Leave it at 1 with Cloudflare
+# on a PUBLIC_EVENT_HOSTS address: the visitor comes from CF-Connecting-IP there, and 2 would let anyone
+# calling the Railway address name their own IP.
 TRUSTED_PROXY_HOPS = max(1, _int("TRUSTED_PROXY_HOPS", 1))
 
 # --- Behaviour --------------------------------------------------------------

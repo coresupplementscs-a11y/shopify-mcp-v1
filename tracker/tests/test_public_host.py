@@ -170,3 +170,51 @@ def test_the_neutral_names_take_no_other_method_on_the_public_host(client):
     for path in ("/e", "/q", "/l"):
         for method in ("GET", "HEAD", "PUT", "PATCH", "DELETE"):
             assert_bare_404(ask(client, method, path))
+
+
+# --- item 3: the visitor's address behind Cloudflare ------------------------------
+
+PROXY_SAW = "172.70.34.10"                      # the hop Railway appends: Cloudflare's own server
+
+
+def lp_address(client, meta, host, cf):
+    event_id = f"PageView_ip{time.time_ns()}"
+    headers = {"x-forwarded-for": PROXY_SAW}
+    if cf is not None:
+        headers["cf-connecting-ip"] = cf
+    assert send_lp(client, "/l", host, event_id, **headers).status_code == 204
+    run_pending(client)
+    return next(e for e in meta.events if e["event_id"] == event_id)["user_data"]["client_ip_address"]
+
+
+@pytest.mark.parametrize("ip", ["86.12.40.1", "2a02:8440:1234::5", "2a02:8440:abcd:ef01:2345:6789:abcd:ef01"])
+def test_the_public_host_sends_meta_the_visitor_cloudflare_names(client, meta, ip):
+    assert lp_address(client, meta, PUBLIC, ip) == ip
+
+
+@pytest.mark.parametrize("path", ["/collect", "/e"])
+def test_the_store_pixel_keeps_an_ipv6_visitor_from_cloudflare(client, meta, path):
+    ip = "2a02:8440:1234::5"
+    assert send_collect(client, path, PUBLIC, "cl-v6", **{"x-forwarded-for": PROXY_SAW, "cf-connecting-ip": ip}
+                        ).status_code == 204
+    assert db.get_session("cl-v6")["ip"] == ip
+    run_pending(client)
+    assert [e["user_data"]["client_ip_address"] for e in meta.events] == [ip]
+
+
+def test_the_quiz_judges_crawlers_by_the_visitors_address(client):
+    # Meta's ad review comes from Meta's own network: seen only if the quiz reads Cloudflare's header.
+    headers = {"x-forwarded-for": PROXY_SAW, "cf-connecting-ip": "2a03:2880:f0ff::1"}
+    assert send_quiz(client, "/q", PUBLIC, "qMetaReview6", **headers).status_code == 204
+    assert [r["bot"] for r in db.query("SELECT bot FROM quiz_events")] == [1]
+
+
+@pytest.mark.parametrize("host", [RAILWAY, "getcoresupps.com"])
+def test_other_hosts_ignore_cloudflares_header(client, meta, host):
+    assert lp_address(client, meta, host, "86.12.40.1") == PROXY_SAW
+
+
+@pytest.mark.parametrize("cf", [None, "", "not-an-ip", "86.12.40.1, 9.9.9.9", "86.12.40.999", "86.12.40.1:443",
+                                "fe80::1%eth0"])
+def test_a_missing_or_malformed_header_changes_nothing(client, meta, cf):
+    assert lp_address(client, meta, PUBLIC, cf) == PROXY_SAW
