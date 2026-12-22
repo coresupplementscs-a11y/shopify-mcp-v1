@@ -154,6 +154,9 @@ SEND_SUBSCRIBE = _env("SEND_SUBSCRIBE", "true").lower() == "true"
 # Back-office orders (manual invoices, POS, the merchant's mobile app) were not
 # driven by an ad and carry no browser data; they are skipped, not reported.
 SKIP_SOURCE_NAMES = _set("SKIP_SOURCE_NAMES", "shopify_draft_order,pos,iphone,android")
+# Orders made in the Shopify admin: a draft order, or the Claude connector app (341262598145), which the
+# support reshipments are created with. A zero-total one of these is a reshipment, not a sale.
+ADMIN_SOURCE_NAMES = _set("ADMIN_SOURCE_NAMES", "shopify_draft_order,341262598145")
 # Retention: rows older than this are pruned hourly so the volume never fills.
 SESSION_RETENTION_DAYS = _int("SESSION_RETENTION_DAYS", 30)
 PIXEL_EVENT_RETENTION_DAYS = _int("PIXEL_EVENT_RETENTION_DAYS", 30)

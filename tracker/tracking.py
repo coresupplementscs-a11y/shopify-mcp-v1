@@ -52,11 +52,12 @@ PIXEL_TO_META = {
 }
 
 # Terminal reasons an order is deliberately not reported.
-SKIPPED_KINDS = ("test", "too_old", "before_start", "cancelled", "manual")
+SKIPPED_KINDS = ("test", "too_old", "before_start", "cancelled", "manual", "reship")
 # Each skip reason in the owner's words (the hub and the watchdog's suggestions).
 SKIP_REASONS = {"test": "it is a test order", "cancelled": "it was cancelled",
                 "too_old": "it is older than the 7 days Meta accepts",
                 "manual": "it is a draft or POS order", "renewal": "sending MRR to Meta is switched off",
+                "reship": "it is a free reshipment made in the admin, not a sale",
                 "before_start": "it was placed before the tracker took over"}
 
 _FBCLID_RE = attribution.FBCLID_RE
@@ -363,8 +364,28 @@ def is_new_sale(order: dict, reported: str = "") -> bool:
     return not rebill and (order.get("source_name") or "") not in config.SKIP_SOURCE_NAMES
 
 
+# How the team marks its own test orders (the COD form ones are not Shopify test orders).
+TEST_TAGS = {"test", "test-do-not-ship"}
+TEST_NAMES = {"test", "test test"}
+
+
+def marked_test(order: dict) -> bool:
+    """A team test order: tagged as one, or the customer's first or last name is just "test"."""
+    cust = _dict(order.get("customer"))
+    names = (" ".join(str(cust.get(k) or "").split()).lower() for k in ("first_name", "last_name"))
+    return bool(order_tags(order) & TEST_TAGS) or any(n in TEST_NAMES for n in names)
+
+
+def is_reshipment(order: dict) -> bool:
+    """A zero-total order made in the admin (a support reshipment). A free order from the online
+    checkout, like a free first subscription month, is a real conversion."""
+    total = order.get("total_price")
+    return (total not in (None, "") and _num(total, default=-1.0) == 0
+            and (order.get("source_name") or "") in config.ADMIN_SOURCE_NAMES)
+
+
 def classify_order(order: dict, *, ignore_start: bool = False) -> str:
-    if order.get("test") and not config.SEND_TEST_ORDERS:
+    if (order.get("test") and not config.SEND_TEST_ORDERS) or marked_test(order):
         return "test"
     # An order cancelled or voided before we saw it is not revenue; the
     # reconciler recovers exactly these late, so never report a Purchase.
@@ -378,6 +399,8 @@ def classify_order(order: dict, *, ignore_start: bool = False) -> str:
         return "before_start"
     if is_renewal(order):
         return "renewal"
+    if is_reshipment(order):
+        return "reship"
     if (order.get("source_name") or "") in config.SKIP_SOURCE_NAMES:
         return "manual"
     return "purchase"
