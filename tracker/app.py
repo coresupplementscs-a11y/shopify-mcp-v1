@@ -5,6 +5,7 @@ Meta tracker server.
   POST /collect            storefront custom pixel events (public, CORS)
   POST /quiz               quiz steps for the Database tab (public, CORS)
   POST /lp                 landing-page events, sent on to Meta (public, CORS; see landing.py)
+  POST /e, /q, /l          /collect, /quiz and /lp under neutral names
   POST /webhooks/shopify   orders/create webhook (HMAC-verified)
   GET  /health             liveness for Railway
   GET  /report             tracking health report        (ADMIN_TOKEN)
@@ -426,7 +427,7 @@ class RequireAdmin:
 
 # --- the public event address -------------------------------------------------
 
-PUBLIC_EVENT_PATHS = {"/collect", "/quiz", "/lp"}
+PUBLIC_EVENT_PATHS = {"/collect", "/quiz", "/lp", "/e", "/q", "/l"}
 
 
 def _on_public_host(scope) -> bool:
@@ -496,6 +497,10 @@ def create_app() -> Starlette:
             Route("/collect", collect, methods=["POST", "OPTIONS"]),
             Route("/quiz", quiz, methods=["POST", "OPTIONS"]),
             Route("/lp", lp, methods=["POST", "OPTIONS"]),
+            # The same three under neutral names: some blockers match the word "collect".
+            Route("/e", collect, methods=["POST", "OPTIONS"]),
+            Route("/q", quiz, methods=["POST", "OPTIONS"]),
+            Route("/l", lp, methods=["POST", "OPTIONS"]),
             Route("/webhooks/shopify", shopify_webhook, methods=["POST"]),
             Route("/evoria/collect", evoria_collect, methods=["POST", "OPTIONS"]),
             Route("/evoria/webhooks", evoria_webhook, methods=["POST"]),

@@ -140,3 +140,33 @@ def assert_same_preflight(client, path):
 def test_the_preflight_answers_as_on_the_railway_host(client):
     for path in ("/collect", "/quiz", "/lp"):
         assert_same_preflight(client, path)
+
+
+# --- item 2: neutral names (some blockers match "collect") ------------------------
+
+@pytest.mark.parametrize("host", [PUBLIC, RAILWAY])
+def test_the_neutral_names_do_the_same_work_on_every_host(client, meta, host):
+    assert send_collect(client, "/e", host, "cl-alias").status_code == 204
+    assert db.get_session("cl-alias")["fbp"] == "fb.1.10.99"
+    assert send_quiz(client, "/q", host, "qAlias00001").status_code == 204
+    assert [r["session"] for r in db.query("SELECT session FROM quiz_events")] == ["qAlias00001"]
+    assert send_lp(client, "/l", host, "PageView_alias1").status_code == 204
+    run_pending(client)
+    assert "PageView_alias1" in [e["event_id"] for e in meta.events]
+
+
+@pytest.mark.parametrize("alias, path", [("/e", "/collect"), ("/q", "/quiz"), ("/l", "/lp")])
+def test_the_neutral_names_have_the_same_cors(client, alias, path):
+    assert_same_preflight(client, alias)
+    for host in (PUBLIC, RAILWAY):
+        for origin in ({}, {"origin": "https://untamed.getcoresupps.com"}):
+            for method, body in (("OPTIONS", ""), ("POST", "not json")):
+                a, p = (client.request(method, u, content=body, headers={"host": host, **origin}) for u in (alias, path))
+                cors = lambda r: {k: v for k, v in r.headers.items() if k.startswith("access-control-") or k == "vary"}
+                assert (a.status_code, cors(a), a.content) == (p.status_code, cors(p), p.content)
+
+
+def test_the_neutral_names_take_no_other_method_on_the_public_host(client):
+    for path in ("/e", "/q", "/l"):
+        for method in ("GET", "HEAD", "PUT", "PATCH", "DELETE"):
+            assert_bare_404(ask(client, method, path))
