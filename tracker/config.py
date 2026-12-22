@@ -174,10 +174,11 @@ META_ADS_TOKEN = _env("META_ADS_TOKEN")
 META_AD_ACCOUNT_IDS = [a.strip().removeprefix("act_") for a in _env("META_AD_ACCOUNT_IDS").split(",")
                        if a.strip()]
 # (Dec 22 2026) Marwan: "the only thing I want to see on the dashboard is literally just the Iraq campaign". Hidden: every other campaign in Core Supps 2 and QC1.
-# Env HIDDEN_CAMPAIGN_IDS (comma separated) overrides; empty or unset = these ten.
+# Env HIDDEN_CAMPAIGN_IDS (comma separated) overrides; empty or unset = these eleven. Dec 22 2026: + the engagement campaign in Core Operations.
 _DEFAULT_HIDDEN_CAMPAIGN_IDS = ("120251302984370610,120251893885270610,120251895809890610,"
                                 "120255379080070769,120255346374090769,120251885249660610,120255536580690769,"
-                                "120255534572560769,120255534580460769,120251183489780610")
+                                "120255534572560769,120255534580460769,120251183489780610,"
+                                "52572516368652")
 HIDDEN_CAMPAIGN_IDS = {c.strip() for c in (_env("HIDDEN_CAMPAIGN_IDS") or _DEFAULT_HIDDEN_CAMPAIGN_IDS).split(",")
                        if c.strip()}
 # (Oct 25 2026) QC1 (QC portfolio) is Core's main ad account: Core's tabs read it, in place of

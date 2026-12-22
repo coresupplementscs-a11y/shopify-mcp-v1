@@ -5048,7 +5048,7 @@ def test_hidden_campaign_ids_default_and_env_override(monkeypatch):
     importlib.reload(config)
     assert config.HIDDEN_CAMPAIGN_IDS == {"120251302984370610", "120251893885270610", "120251895809890610",
                                           "120255379080070769", "120255346374090769", "120251885249660610", "120255536580690769",
-                                          "120255534572560769", "120255534580460769", "120251183489780610"}
+                                          "120255534572560769", "120255534580460769", "120251183489780610", "52572516368652"}
     monkeypatch.setenv("HIDDEN_CAMPAIGN_IDS", " 111 , 222 ")
     importlib.reload(config)
     assert config.HIDDEN_CAMPAIGN_IDS == {"111", "222"}
