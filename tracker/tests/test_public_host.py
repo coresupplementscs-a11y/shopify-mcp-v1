@@ -1,0 +1,142 @@
+"""(Dec 22 2026) The public first-party address (api.getcoresupps.com, behind Cloudflare) only takes
+storefront events: no data, dashboard, login or admin route answers there. The Railway address is as before."""
+import json
+import time
+
+import pytest
+
+import config
+import db
+import hub
+from test_tracker import client, fresh_db, meta, run_pending  # noqa: F401  (fixtures)
+
+PUBLIC = "api.getcoresupps.com"
+RAILWAY = "tracker-production-c839.up.railway.app"
+PAGE = "https://getcoresupps.com/products/spermfuel?fbclid=IwAR" + "x" * 60
+UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) FBAN/FBIOS"
+
+PRIVATE_PATHS = [
+    "/", "/hub", "/hub/", "/hub/login", "/hub/logout", "/hub/api/overview", "/hub/api/pnl",
+    "/hub/api/database/export", "/hub/api/resend/1", "/report", "/admin/backup", "/admin/resend/1",
+    "/api/agents/report", "/webhooks/shopify", "/evoria/collect", "/evoria/webhooks", "/mcp", "/mcp/",
+    "/nothing-here", "/favicon.ico", "/robots.txt", "/collect/", "/health/", "/COLLECT", "//hub",
+]
+METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
+
+def ask(client, method, path, host=PUBLIC, **headers):
+    return client.request(method, path, headers={"host": host, **headers}, follow_redirects=False)
+
+
+def assert_bare_404(r):
+    assert r.status_code == 404, f"{r.request.method} {r.request.url.path} -> {r.status_code}"
+    assert r.content == b""
+    for name in ("location", "set-cookie", "www-authenticate"):
+        assert name not in r.headers
+
+
+# --- item 1: what the public address refuses ------------------------------------
+
+@pytest.mark.parametrize("creds", ["none", "bearer", "key", "cookie"])
+def test_nothing_private_answers_on_the_public_host(client, monkeypatch, creds):
+    monkeypatch.setattr(config, "AGENT_REPORT_TOKEN", config.ADMIN_TOKEN)
+    headers, query = {}, ""
+    if creds == "bearer":
+        headers["authorization"] = f"Bearer {config.ADMIN_TOKEN}"
+    elif creds == "key":
+        query = f"?key={config.ADMIN_TOKEN}"
+    elif creds == "cookie":
+        headers["cookie"] = f"{hub.COOKIE}={hub._session_value()}"
+    for path in PRIVATE_PATHS:
+        for method in METHODS:
+            assert_bare_404(ask(client, method, "http://testserver" + path + query, **headers))
+
+
+def test_the_owners_token_cannot_sign_in_on_the_public_host(client):
+    r = client.post("/hub/login", content=f"token={config.ADMIN_TOKEN}", follow_redirects=False,
+                    headers={"host": PUBLIC, "content-type": "application/x-www-form-urlencoded"})
+    assert_bare_404(r)
+
+
+def test_the_event_paths_take_no_other_method_on_the_public_host(client):
+    for path in ("/collect", "/quiz", "/lp"):
+        for method in ("GET", "HEAD", "PUT", "PATCH", "DELETE"):
+            assert_bare_404(ask(client, method, path))
+    for method in ("HEAD", "POST", "PUT", "DELETE", "OPTIONS"):
+        assert_bare_404(ask(client, method, "/health"))
+
+
+@pytest.mark.parametrize("host", ["API.GetCoreSupps.com", "api.getcoresupps.com:443", "api.getcoresupps.com.",
+                                  "api.getcoresupps.com.:8443"])
+def test_the_host_is_matched_without_case_port_or_trailing_dot(client, host):
+    assert_bare_404(ask(client, "GET", "/hub/login", host=host))
+
+
+@pytest.mark.parametrize("host", [RAILWAY, "getcoresupps.com", "api.getcoresupps.com.example.com",
+                                  "xapi.getcoresupps.com"])
+def test_other_hosts_still_have_the_dashboard(client, host):
+    assert ask(client, "GET", "/hub", host=host).status_code == 200
+
+
+def test_the_public_hosts_come_from_the_setting(client, monkeypatch):
+    monkeypatch.setattr(config, "PUBLIC_EVENT_HOSTS", {"events.example.com"})
+    assert_bare_404(ask(client, "GET", "/hub", host="events.example.com"))
+    assert ask(client, "GET", "/hub", host=PUBLIC).status_code == 200
+
+
+def test_the_setting_is_a_comma_list_and_never_blank(monkeypatch):
+    monkeypatch.delenv("PUBLIC_EVENT_HOSTS", raising=False)
+    assert config._public_event_hosts() == {PUBLIC}
+    monkeypatch.setenv("PUBLIC_EVENT_HOSTS", "  ")
+    assert config._public_event_hosts() == {PUBLIC}
+    monkeypatch.setenv("PUBLIC_EVENT_HOSTS", " A.example.com:443, b.example.com. ,")
+    assert config._public_event_hosts() == {"a.example.com", "b.example.com"}
+
+
+# --- item 1: what the public address takes --------------------------------------
+
+def test_public_health_says_only_ok(client, monkeypatch):
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "abcdef1234567")
+    r = ask(client, "GET", "/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+    assert ask(client, "GET", "/health", host=RAILWAY).json() == {"status": "ok", "commit": "abcdef1"}
+
+
+def send_collect(client, path, host, cid, **headers):
+    body = {"id": f"evt{time.time_ns()}", "ts": int(time.time() * 1000), "url": PAGE, "name": "page_viewed",
+            "cid": cid, "fbp": "fb.1.10.99"}
+    return client.post(path, content=json.dumps(body),
+                       headers={"host": host, "content-type": "text/plain", "user-agent": UA, **headers})
+
+
+def send_quiz(client, path, host, session, **headers):
+    body = {"session": session, "kind": "start", "tz": "Europe/London"}
+    return client.post(path, content=json.dumps(body), headers={"host": host, "user-agent": UA, **headers})
+
+
+def send_lp(client, path, host, event_id, **headers):
+    body = {"name": "PageView", "id": event_id, "ts": int(time.time() * 1000), "url": PAGE, "fbp": "fb.1.10.99"}
+    return client.post(path, content=json.dumps(body), headers={"host": host, "user-agent": UA, **headers})
+
+
+def test_events_reach_their_handlers_on_the_public_host(client, meta):
+    assert send_collect(client, "/collect", PUBLIC, "cl-public").status_code == 204
+    assert db.get_session("cl-public")["fbp"] == "fb.1.10.99"
+    assert send_quiz(client, "/quiz", PUBLIC, "qPublic0001").status_code == 204
+    assert [r["session"] for r in db.query("SELECT session FROM quiz_events")] == ["qPublic0001"]
+    assert send_lp(client, "/lp", PUBLIC, "PageView_public1").status_code == 204
+    run_pending(client)
+    assert "PageView_public1" in [e["event_id"] for e in meta.events]
+
+
+def assert_same_preflight(client, path):
+    origin = {"origin": "https://untamed.getcoresupps.com", "access-control-request-method": "POST"}
+    public, railway = (ask(client, "OPTIONS", path, host=h, **origin) for h in (PUBLIC, RAILWAY))
+    assert public.status_code == railway.status_code == 204
+    cors = lambda r: {k: v for k, v in r.headers.items() if k.startswith("access-control-") or k == "vary"}
+    assert cors(public) == cors(railway) and cors(public)
+
+
+def test_the_preflight_answers_as_on_the_railway_host(client):
+    for path in ("/collect", "/quiz", "/lp"):
+        assert_same_preflight(client, path)

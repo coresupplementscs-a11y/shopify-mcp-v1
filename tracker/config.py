@@ -97,6 +97,23 @@ EXTRA_LANDING_DOMAINS  = sorted(_set("EXTRA_LANDING_DOMAINS", "menshealthmonitor
 PORT             = _int("PORT", 8000)
 PUBLIC_URL       = _env("PUBLIC_URL").rstrip("/")          # https://xxx.up.railway.app
 ADMIN_TOKEN      = _env("ADMIN_TOKEN")                     # Protects /mcp, /report, /admin/*
+
+
+def host_name(value: str) -> str:
+    """A Host header as a bare name: lower case, without its port or a trailing dot."""
+    host = (value or "").strip().lower()
+    host = host[:host.find("]") + 1] if host.startswith("[") else host.split(":", 1)[0]
+    return host.rstrip(".")
+
+
+def _public_event_hosts() -> set[str]:
+    names = _env("PUBLIC_EVENT_HOSTS") or "api.getcoresupps.com"    # blank never unlocks the public address
+    return {host_name(h) for h in names.split(",")} - {""}
+
+
+# (Dec 22 2026) Public first-party addresses (behind Cloudflare) that only take storefront events: no data,
+# dashboard, login or admin route answers on them (app.PublicHostGate). Compared with the Host header.
+PUBLIC_EVENT_HOSTS = _public_event_hosts()
 RAILWAY_VOLUME_MOUNT_PATH = _env("RAILWAY_VOLUME_MOUNT_PATH")
 DATA_DIR         = _env("DATA_DIR") or RAILWAY_VOLUME_MOUNT_PATH or "./data"
 DB_PATH          = os.path.join(DATA_DIR, "tracker.db")

@@ -13,6 +13,9 @@ Meta tracker server.
   GET  /hub                the owner's dashboard          (ADMIN_TOKEN login; see hub.py)
   /mcp                     MCP server for Claude           (ADMIN_TOKEN)
 
+On a PUBLIC_EVENT_HOSTS address (api.getcoresupps.com) only the event posts and
+a bare /health answer; everything else is an empty 404 (PublicHostGate).
+
 ADMIN_TOKEN goes in an "Authorization: Bearer <token>" header, or ?key=<token>
 for clients that can only set a URL (the Claude connector). The key is
 scrubbed from the access log either way.
@@ -34,6 +37,7 @@ import uvicorn
 from mcp.server.fastmcp import FastMCP
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -420,6 +424,36 @@ class RequireAdmin:
         await self.app(scope, receive, send)
 
 
+# --- the public event address -------------------------------------------------
+
+PUBLIC_EVENT_PATHS = {"/collect", "/quiz", "/lp"}
+
+
+def _on_public_host(scope) -> bool:
+    return any(name == b"host" and config.host_name(value.decode("latin-1")) in config.PUBLIC_EVENT_HOSTS
+               for name, value in scope.get("headers") or ())
+
+
+class PublicHostGate:
+    """On a PUBLIC_EVENT_HOSTS address only storefront events get in. Everything else is
+    an empty 404, before any route, auth or login code runs, the MCP mount included."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan" or not _on_public_host(scope):
+            await self.app(scope, receive, send)
+        elif scope["type"] != "http":
+            await send({"type": "websocket.close"})
+        elif scope["path"] in PUBLIC_EVENT_PATHS and scope["method"] in ("POST", "OPTIONS"):
+            await self.app(scope, receive, send)
+        elif scope["path"] == "/health" and scope["method"] == "GET":
+            await JSONResponse({"status": "ok"})(scope, receive, send)      # no commit here
+        else:
+            await Response(status_code=404)(scope, receive, send)
+
+
 # --- app ----------------------------------------------------------------------
 
 @contextlib.asynccontextmanager
@@ -472,6 +506,7 @@ def create_app() -> Starlette:
             *hub.routes,
             Mount("/", app=RequireAdmin(mcp_app)),
         ],
+        middleware=[Middleware(PublicHostGate)],
         lifespan=lifespan,
     )
     # The hub's login throttle needs the real caller, found the same way as for /collect.
