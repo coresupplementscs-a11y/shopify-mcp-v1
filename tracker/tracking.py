@@ -236,6 +236,12 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
         ref_host=_s(attribution.referrer_host(p.get("ref")), 200) if name == "page_viewed" else "",
         arrival=arrival,
     )
+    # No click of its own, but it came from a landing page that saw one (core_fbp): that click is this visit's.
+    if sess.get("landing_fbp") and not attribution.real_fbc(sess.get("fbc")):
+        click = meta_capi.landing_click(sess["landing_fbp"])
+        if click:
+            db.set_session_click(client_id, click)
+            sess["fbc"] = click
     meta_name = PIXEL_TO_META[name]
     if not meta_name:
         return None

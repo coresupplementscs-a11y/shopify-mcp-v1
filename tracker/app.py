@@ -238,6 +238,7 @@ async def lp(request: Request) -> Response:
         return Response(status_code=204, headers=cors)          # a crawler reading the page: no server copy to Meta
     if event:
         meta_capi.note_first_click((event.get("user_data") or {}).get("fbc"))   # the click's earliest time, for every later event
+        meta_capi.note_landing_click((event.get("user_data") or {}).get("fbp"), (event.get("user_data") or {}).get("fbc"))
         tracking.fire_and_forget(landing.send(event, str(payload.get("fbp") or "")[:100]))
         evoria.note_listicle(payload.get("content_name"), payload.get("url"))
     return Response(status_code=204, headers=cors)

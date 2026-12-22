@@ -425,6 +425,12 @@ def upsert_session(client_id: str, *, ad_visit: Optional[dict] = None, arrival: 
         return cur
 
 
+def set_session_click(client_id: str, fbc: str) -> None:
+    """Put a click on a session that has none of its own (the one its landing page saw)."""
+    with _lock:
+        _c().execute("UPDATE sessions SET fbc=? WHERE client_id=?", (fbc, client_id))
+
+
 def get_session(client_id: str) -> Optional[dict]:
     with _lock:
         row = _c().execute("SELECT * FROM sessions WHERE client_id=?", (client_id,)).fetchone()
@@ -1540,6 +1546,8 @@ def prune(now: float, session_days: int, pixel_event_days: int, order_days: int)
         n_ord = c.execute("DELETE FROM orders WHERE received_at < ?", (now - order_days * day,)).rowcount
         c.execute("DELETE FROM meta_kv WHERE key LIKE ? AND json_extract(value, '$.at') < ?",
                   (TAG_VISIT_PREFIX + "%", now - session_days * day))
+        c.execute("DELETE FROM meta_kv WHERE key LIKE 'lpclick:%' AND json_extract(value, '$.at') < ?",
+                  (now - 90 * day,))
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return {"sessions": n_sess, "pixel_events": n_pix, "order_events": n_ord_ev, "orders": n_ord}
 

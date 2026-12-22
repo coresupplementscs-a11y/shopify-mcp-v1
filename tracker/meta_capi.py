@@ -4,6 +4,7 @@ events. Every send is recorded in the events table with Meta's fbtrace_id.
 """
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import time
@@ -144,6 +145,42 @@ def first_seen_fbc(fbc: str) -> str:
         return f"{head[0]}.{head[1]}.{known}.{click}"
     except Exception:
         return fbc
+
+
+# --- the click a landing page saw, by its browser id (Dec 22 2026) -----------------------------
+# A store visit can arrive without its click (the link held Facebook's tag) while the landing page saw
+# it. The page's store link carries its browser id (core_fbp), which finds the click again.
+LANDING_CLICK_KEY = "lpclick:"                 # meta_kv: lpclick:<the page's _fbp> = {"fbc", "at"}
+
+
+def note_landing_click(fbp: Any, fbc: Any, now: Optional[float] = None) -> None:
+    """Remember the newest ad click a landing page saw for this browser, stamped with the first time it
+    was seen. Link tags, stand-ins and organic clicks are not remembered. Never raises."""
+    try:
+        now = time.time() if now is None else now
+        fbp, fbc = str(fbp or ""), str(fbc or "")
+        if not attribution.LANDING_FBP.fullmatch(fbp) or not attribution.real_ad_click(fbc):
+            return
+        at = attribution.click_time(fbc)
+        if at is None or at > now + FIRST_CLICK_SKEW or at < now - FIRST_CLICK_MAX_AGE:
+            return
+        known = landing_click(fbp, now)
+        if not known or at >= (attribution.click_time(known) or 0):
+            db.kv_set(LANDING_CLICK_KEY + fbp, json.dumps({"fbc": fbc, "at": at}))
+    except Exception:
+        log.exception("could not remember a landing page's click")
+
+
+def landing_click(fbp: Any, now: Optional[float] = None) -> str:
+    """The fbc a landing page recorded for this browser id, or '' (none, or older than a click cookie lives)."""
+    now = time.time() if now is None else now
+    try:
+        rec = json.loads(db.kv_get(LANDING_CLICK_KEY + str(fbp or "")) or "{}")
+        if float(rec.get("at") or 0) < now - FIRST_CLICK_MAX_AGE:
+            return ""
+        return first_seen_fbc(attribution.real_fbc(rec.get("fbc")))
+    except Exception:
+        return ""
 
 
 def build_user_data(*, emails: Iterable[str] = (), phones: Iterable[str] = (),
