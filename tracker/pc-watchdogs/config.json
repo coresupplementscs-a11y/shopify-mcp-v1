@@ -1,0 +1,163 @@
+{
+  "_about": "Every threshold, path, port and expected job of internal_watchdog.py. Edit here, not in the code.",
+  "hub_url": "https://tracker-production-c839.up.railway.app/hub/api/internal-watchdog",
+  "secrets_path": "C:\\Users\\pc\\Desktop\\Tracking Backup\\00 Secrets\\secrets.txt",
+  "secrets_line_index": 3,
+  "tmp_dir": "D:\\claude-work\\internal-watchdog\\tmp",
+  "http_timeout_s": 6,
+  "local_retry_wait_s": 5,
+  "checks_deadline_s": 18,
+  "toast_repeat_h": 6,
+  "_streak_about": "Readings that need two bad runs in a row (memory, processor, every local tool) start over after this gap.",
+  "streak_reset_h": 3,
+  "hub_fail_toast_after": 3,
+  "log_max_bytes": 524288,
+
+  "pc": {
+    "mem_warn_gb": 1.5,
+    "mem_fail_gb": 0.6,
+    "cpu_warn_pct": 90,
+    "cpu_fail_pct": 95,
+    "cpu_fail_runs": 4,
+    "cpu_sample_s": 3,
+    "disks": [
+      {"letter": "C", "warn_gb": 10, "fail_gb": 3},
+      {"letter": "D", "warn_gb": 30, "fail_gb": 10}
+    ]
+  },
+
+  "tools": {
+    "agents_port": 4790,
+    "agents_public_url": "https://agents.getcoresupps.com/",
+    "corehub_port": 4747,
+    "estrogen_port": 4796,
+    "whop_port": 8787,
+    "office_port": 4800
+  },
+
+  "cloud_transcription": {
+    "jobs_limit": 15,
+    "cloud_model_name": "cloud",
+    "fail_after_fallbacks": 3,
+    "thin_min_duration_s": 60,
+    "thin_words_per_min": 30
+  },
+
+  "groq": {
+    "file": "D:\\claude-work\\research-x3\\groq-usage.json",
+    "cap_s": 14400,
+    "warn_pct": 80,
+    "fail_pct": 100
+  },
+
+  "jobs": {
+    "cache_min": 60,
+    "powershell_timeout_s": 18,
+    "ignore_task_prefixes": ["OneDrive"],
+    "expected": [
+      {"name": "Core Tracker Alarm", "slug": "tracker-alarm", "max_age_min": 45,
+       "proof": {"type": "file", "path": "C:\\Users\\pc\\Documents\\tracker-alarm\\alarm.log", "max_age_min": 45}},
+      {"name": "Tracking Backup daily", "slug": "tracking-backup", "max_age_min": 1560,
+       "proof": {"type": "backup_log", "path": "C:\\Users\\pc\\Desktop\\Tracking Backup\\backup-log.txt", "max_age_min": 1560,
+                 "must_contain": "vault: pushed to GitHub", "warn_patterns": ["NOT signed in", "not uploading"], "running_grace_min": 30}},
+      {"name": "CORE Agents morning brief", "slug": "morning-brief", "max_age_min": 1560,
+       "proof": {"type": "brief", "path": "D:\\claude-work\\research-x3\\brief\\latest.json", "max_age_min": 1560, "due_after": "07:30", "ok_status": "ok"}},
+      {"name": "CORE Agents live refresh", "slug": "live-refresh", "max_age_min": 780,
+       "proof": {"type": "newest", "path": "D:\\claude-work\\research-x3\\brief\\live\\*", "max_age_min": 780}},
+      {"name": "CORE Agents insights media", "slug": "insights-media", "max_age_min": 780,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\insights_media.log", "max_age_min": 780}},
+      {"name": "CORE Agents our ads", "slug": "our-ads", "max_age_min": 90,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\ours\\latest.json", "max_age_min": 90}},
+      {"name": "CORE Agents site watch", "slug": "site-watch", "max_age_min": 1560,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\site_watch.log", "max_age_min": 1560}},
+      {"name": "CORE Agents page watch", "slug": "page-watch", "max_age_min": 1560,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\pages.log", "max_age_min": 1560}},
+      {"name": "CORE Agents competitor transcripts", "slug": "competitor-transcripts", "max_age_min": 1560,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\corehub_enrich.log", "max_age_min": 1560}},
+      {"name": "CORE Agents tiktok shop", "slug": "tiktok-shop", "max_age_min": 11520,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\tiktok\\latest.json", "max_age_min": 11520}},
+      {"name": "CORE Agents top 5", "slug": "top-5", "max_age_min": 11520,
+       "proof": {"type": "file", "path": "D:\\claude-work\\research-x3\\brief\\top5\\_last_run.json", "max_age_min": 11520}},
+      {"name": "CORE Agents dashboard", "slug": "agents-dashboard", "must_be_running": true},
+      {"name": "CORE Agents share link", "slug": "agents-share-link", "must_be_running": true},
+      {"name": "CORE Clarity daily pull", "slug": "clarity-pull", "max_age_min": 1560},
+      {"name": "CORE Rejection watch", "slug": "rejection-watch", "max_age_min": 90,
+       "proof": {"type": "json_time", "path": "D:\\claude-work\\rejection-brain\\status.json", "field": "last_watch", "max_age_min": 90}},
+      {"name": "CORE Rejection history pull", "slug": "rejection-history", "max_age_min": 1560},
+      {"name": "VideoRunnerTick", "slug": "video-runner", "max_age_min": 20,
+       "proof": {"type": "file", "path": "D:\\video-system-main\\runner\\runner.log", "max_age_min": 20}},
+      {"name": "YouTube drop folder", "slug": "youtube-drop", "max_age_min": 40},
+      {"name": "BBY Price Watch", "slug": "bby-price-watch", "max_age_min": 960,
+       "proof": {"type": "file", "path": "D:\\claude-work\\bby-price-watch\\price-log.csv", "max_age_min": 960}}
+    ]
+  },
+
+  "claude_tasks": {
+    "registry_globs": [
+      "C:\\Users\\pc\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude-code-sessions\\*\\*\\scheduled-tasks.json",
+      "C:\\Users\\pc\\AppData\\Local\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude-code-sessions\\*\\*\\scheduled-tasks.json",
+      "C:\\Users\\pc\\AppData\\Local\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache\\Local\\Claude-Data\\claude-code-sessions\\*\\*\\scheduled-tasks.json"
+    ],
+    "registry_stale_h": 26,
+    "missed_grace_h": 2,
+    "_max_age_h_about": "Optional per task id: older last run than this = fail (a missed slot alone = warn).",
+    "max_age_h": {},
+    "proofs": {
+      "untamed-seo-sprint-24h": {"path": "C:\\Users\\pc\\Desktop\\core-seo\\seo\\untamed-queue.md", "max_age_h": 4},
+      "seo-article-every-2-days": {"path": "C:\\Users\\pc\\Desktop\\core-seo\\seo\\article-queue.md", "max_age_h": 26},
+      "ads-rejection-learner": {"path": "D:\\claude-work\\rejection-brain\\status.json", "max_age_h": 26}
+    },
+    "expected": {
+      "creative-strategist-nightly-local": {
+        "name": "Creative strategist nightly report",
+        "path": "C:\\Users\\pc\\Desktop\\spermfuel-plus\\creative-strategist-agent\\daily\\*",
+        "max_age_h": 26
+      }
+    },
+    "name_overrides": {"poa-fines-inbox-check": "Daily personal inbox check"}
+  },
+
+  "money": {
+    "ledger": "C:\\Users\\pc\\Desktop\\core-operations-office\\ledger.csv",
+    "approvals": "C:\\Users\\pc\\Desktop\\core-operations-office\\kie-approvals.json",
+    "caps": "C:\\Users\\pc\\Desktop\\core-operations-office\\modules\\generator\\caps.json",
+    "window_days": 7,
+    "warn_on_spend_without_video_tag": true,
+    "ledger_tolerance_usd": 0.01
+  },
+
+  "pnl": {
+    "health_url": "https://pnl-server-production.up.railway.app/api/health",
+    "sync_warn_h": 3,
+    "sync_fail_h": 12,
+    "audit_fail_status": "fail"
+  },
+
+  "ad_spend": {
+    "url": "https://tracker-production-c839.up.railway.app/hub/api/internal/ad-spend",
+    "cache_min": 60,
+    "_fx_about": "Meta reports each account in its own currency; the P&L reports USD and converts CAD at its own fixed rate. Keep this rate equal to the P&L's.",
+    "fx_to_usd": {"USD": 1, "CAD": 0.703},
+    "warn_gap_pct": 1,
+    "fail_gap_pct": 3
+  },
+
+  "connections": {
+    "corehq_max_age_min": 30,
+    "_meta_about": "The only proof of a Meta read is the ad-list sync, which runs about once a day (or when a new ad appears), so 3 h / 12 h would cry wolf every day.",
+    "meta_file": "D:\\claude-work\\research-x3\\brief\\ours\\meta.json",
+    "meta_log": "D:\\claude-work\\research-x3\\brief\\ours.log",
+    "meta_warn_h": 27,
+    "meta_fail_h": 36,
+    "shopify_file": "D:\\claude-work\\research-x3\\brief\\ours\\latest.json",
+    "shopify_warn_h": 3,
+    "shopify_fail_h": 12,
+    "runner_state": "D:\\video-system-main\\runner\\runner_state.json",
+    "flow_block_phrase": "unusual activity"
+  },
+
+  "credits": {
+    "trendtrack_glob": "D:\\claude-work\\research-x3\\brief\\20*\\cost.json",
+    "trendtrack_warn_below": 30
+  }
+}
