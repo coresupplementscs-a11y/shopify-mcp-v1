@@ -4099,6 +4099,19 @@ def test_organs_counts_every_new_spermfuel_sale_and_every_sale_an_organs_ad_got(
     assert names == {"#c701", "#c702", "#c703", "#c704"}
 
 
+def test_a_hidden_campaign_with_nothing_in_the_range_has_no_creatives_row(client, shop, meta, monkeypatch):
+    monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["123"])
+    monkeypatch.setattr(config, "HUB_MIN_AD_SPEND", 0)
+    monkeypatch.setattr(config, "HIDDEN_CAMPAIGN_IDS", {"C8", "C9"})
+    meta.ad_rows = [insight("O1", "Organs ad", 60, campaign_id="C7", campaign_name="organs"),
+                    insight("H1", "Idle hidden", 0, campaign_id="C8", campaign_name="WW organs"),
+                    insight("H2", "Spending hidden", 5, campaign_id="C9", campaign_name="organs engagement")]
+    for query in ("range=today", "range=today&line=organs", "range=today&all=1", "range=today&line=organs&all=1"):
+        body = client.get(f"/hub/api/creatives?{query}", headers=API).json()
+        assert sorted(c["campaign_id"] for c in body["campaigns"]) == ["C7", "C9"], query
+        assert body["totals"]["spend"] == 65, query
+
+
 def test_a_no_ad_sale_gets_the_ad_that_clearly_led_its_hour_in_its_country():
     # Nov 13 2026, #c4890: first visit Nov 11 2:07 PM (ninereasons had lost its tags), Australia.
     clicks = {"C5": {"ad_id": "C5", "ad_name": "New Sales Ad - Copy 5", "adset_name": "SB-001-b", "hours": {13: 5, 14: 17}},

@@ -2385,6 +2385,10 @@ async def api_creatives(request: Request) -> dict:
         built["campaigns"] = [c for c in built.get("campaigns") or []
                               if _line_of_campaign(c.get("campaign_name"), c.get("campaign_id"), c.get("account_id")) == line
                               or (c.get("spend") or 0) > 0 or (c.get("store_sales") or 0) > 0]
+    # Dec 23 2026: a hidden campaign with nothing in the range has no row here either.
+    built["campaigns"] = [c for c in built.get("campaigns") or []
+                          if str(c.get("campaign_id") or "") not in config.HIDDEN_CAMPAIGN_IDS
+                          or any((c.get(k) or 0) > 0 for k in ("spend", "store_sales", "meta_purchases", "assists"))]
     adv = _advertising(rows, None, learned, facts) if ads.get("connected") and not shop_err else None
     spend = built["totals"]["spend"]
     product_roas = _ratio(adv["revenue"], spend) if adv else None
