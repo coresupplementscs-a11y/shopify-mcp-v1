@@ -53,7 +53,7 @@ Check it's running by opening `https://<your-url>/report?key=<ADMIN_TOKEN>` (the
 
 ## Install the storefront pixel
 
-1. Open `pixel/custom-pixel.js`. It already has this store's two addresses: it posts to `https://api.getcoresupps.com/e` first and falls back to the Railway URL ending in `/collect`. For another deployment, change both.
+1. Open `pixel/custom-pixel.js`. It already has this store's two addresses: it posts to `https://api.getcoresupps.com/e` first and falls back to the Railway URL + `/e`. For another deployment, change both. In the request log, `/collect` on the Railway host from a storefront browser means an old cached copy of the pixel, `/e` on the Railway host means the new pixel fell back, and `/e` on `api.getcoresupps.com` is the normal path.
 2. In Shopify admin, go to **Settings → Customer events → Add custom pixel** and name it `Meta tracker`.
 3. Paste the whole file into the code box. Under the pixel's settings choose **Permission: Not required** (unless the store shows a consent banner) and **Data sale: Does not qualify as data sale**. Click **Save**, then **Connect**.
 

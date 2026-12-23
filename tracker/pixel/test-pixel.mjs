@@ -1,4 +1,4 @@
-// Harness for the Shopify custom pixel: runs the repo (old) pixel and custom-pixel.next.js (new) in a fake
+// Harness for the Shopify custom pixel: runs custom-pixel.before-20261223.js (old) and custom-pixel.js (new) in a fake
 // sandbox. No network: the only fetch the pixel can see is the fake one below.
 //   PIXEL_OLD=path PIXEL_NEW=path PIXEL_FALLBACK_URL=url node test-pixel.mjs
 import fs from "node:fs";
@@ -12,7 +12,7 @@ const NEW_PATH = process.env.PIXEL_NEW || fileURLToPath(new URL("./custom-pixel.
 const SRC = { OLD: fs.readFileSync(OLD_PATH, "utf8"), NEW: fs.readFileSync(NEW_PATH, "utf8") };
 
 const FIRST = "https://api.getcoresupps.com/e";
-const RAILWAY = process.env.PIXEL_FALLBACK_URL || "https://tracker-production-c839.up.railway.app/collect";
+const RAILWAY = process.env.PIXEL_FALLBACK_URL || "https://tracker-production-c839.up.railway.app/e";
 const COOKIE_DELAY_MS = 5;
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");

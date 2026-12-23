@@ -1,10 +1,10 @@
 // Meta tracker - Shopify custom pixel.
 // Paste into Shopify admin > Settings > Customer events > Add custom pixel.
-// Set the second ENDPOINTS line to your Railway tracker URL + /collect before saving.
+// Set the second ENDPOINTS line to your Railway tracker URL + /e before saving.
 // Dec 23 2026: first-party address first (IPv6 reaches it, fewer blockers); the Railway address is the fallback.
 const ENDPOINTS = [
   "https://api.getcoresupps.com/e",
-  "https://tracker-production-c839.up.railway.app/collect",
+  "https://tracker-production-c839.up.railway.app/e",
 ];
 const FIRST_TRY_MS = 4000;
 
