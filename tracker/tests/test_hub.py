@@ -5231,9 +5231,13 @@ def test_internal_watchdog_history_is_a_day_newest_first_and_pruned_after_a_week
 
 
 def spend_fakes(monkeypatch, meta_down=(), pnl_status=200):
-    """Three ad accounts (one spent nothing) and a P&L, faked. Returns the requests made."""
+    """Three listed ad accounts (one spent nothing), a configured one Meta doesn't list, and a P&L,
+    faked. Returns the requests made."""
     seen = []
-    spend = {"111": "100.50", "222": "40", "333": None}
+    spend = {"111": "100.50", "222": "40", "333": None, "444": "7.25"}
+    monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["111", "444"])
+    monkeypatch.setattr(config, "MAIN_AD_ACCOUNT_ID", "111")
+    monkeypatch.setattr(config, "ACCOUNT_TAB_ID", "")
 
     def graph(request):
         seen.append((request.method, request.url.host, request.url.path))
@@ -5243,6 +5247,8 @@ def spend_fakes(monkeypatch, meta_down=(), pnl_status=200):
                 {"id": "act_111", "name": "Main", "currency": "USD"},
                 {"id": "act_222", "name": "Canada", "currency": "CAD"},
                 {"id": "act_333", "name": "Idle", "currency": "USD"}]})
+        if path.endswith("/act_444"):
+            return httpx.Response(200, json={"name": "Unlisted", "currency": "CAD"})
         acct = re.search(r"act_(\d+)/insights", path).group(1)
         assert json.loads(request.url.params["time_range"]) == {"since": "2026-12-01", "until": "2026-12-23"}
         if acct in meta_down:
@@ -5272,7 +5278,8 @@ def test_ad_spend_puts_every_account_next_to_the_pnls_figure_and_keeps_it(client
     assert got["from"] == "2026-12-01" and got["to"] == "2026-12-23"
     assert got["meta"] == {"error": None, "accounts": [
         {"id": "111", "name": "Main", "currency": "USD", "spend": 100.5},
-        {"id": "222", "name": "Canada", "currency": "CAD", "spend": 40.0}]}
+        {"id": "222", "name": "Canada", "currency": "CAD", "spend": 40.0},
+        {"id": "444", "name": "Unlisted", "currency": "CAD", "spend": 7.25}]}
     assert got["pnl"]["spend"] == 129.62 and got["pnl"]["currency"] == "USD" and got["pnl"]["error"] is None
     assert got["pnl"]["generated_at"] == "2026-12-23T10:00:00Z"
     assert got["pnl"]["last_sync"]["meta"] == {"ran_at": "2026-12-23T09:55:00Z", "status": "ok"}
@@ -5289,12 +5296,12 @@ def test_ad_spend_puts_every_account_next_to_the_pnls_figure_and_keeps_it(client
 def test_ad_spend_says_which_side_failed_instead_of_breaking(client, monkeypatch):
     spend_fakes(monkeypatch, meta_down=("222",))
     got = client.get(AD_SPEND, headers=API).json()
-    assert [a["id"] for a in got["meta"]["accounts"]] == ["111"]
+    assert [a["id"] for a in got["meta"]["accounts"]] == ["111", "444"]
     assert "Canada (222): No permission" in got["meta"]["error"] and got["pnl"]["spend"] == 129.62
     spend_fakes(monkeypatch, pnl_status=502)
     pnl.reset()
     got = client.get(AD_SPEND, headers=API).json()
-    assert got["pnl"]["spend"] is None and "502" in got["pnl"]["error"] and len(got["meta"]["accounts"]) == 2
+    assert got["pnl"]["spend"] is None and "502" in got["pnl"]["error"] and len(got["meta"]["accounts"]) == 3
     hub._ad_spend.clear()
     monkeypatch.setattr(meta_ads, "_client", httpx.AsyncClient(transport=httpx.MockTransport(
         lambda request: httpx.Response(400, json={"error": {"message": "Bad token", "code": 190}}))))
