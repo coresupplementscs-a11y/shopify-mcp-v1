@@ -1893,7 +1893,7 @@ def returning_customer(order: dict, rows: Optional[list] = None) -> bool:
 def _ads_of_line(clicks: dict, line: str) -> dict:
     """The ads in `clicks` whose campaign belongs to product line `line`."""
     return {k: ad for k, ad in (clicks or {}).items()
-            if _line_of_campaign(ad.get("campaign_name"), ad.get("campaign_id")) == line}
+            if _line_of_campaign(ad.get("campaign_name"), ad.get("campaign_id"), ad.get("account_id")) == line}
 
 
 def _not_a_real_click(rec: dict) -> bool:
@@ -2011,7 +2011,7 @@ def repair_best_matches(days: int = 30, report: Optional[list] = None) -> int:
             continue
         if returning_customer(o, context):
             why = RETURNING
-        elif _line_of_campaign(rec.get("campaign_name"), rec.get("campaign_id")) != _line_of_order(o):
+        elif _line_of_campaign(rec.get("campaign_name"), rec.get("campaign_id"), rec.get("account_id")) != _line_of_order(o):
             why = NO_AD
         else:
             continue
@@ -2383,7 +2383,7 @@ async def api_creatives(request: Request) -> dict:
                 (f["type"] != "new_sale" and _line_of_order(f.get("order") or {}) == line)]
         # Another line's campaign with nothing here (no spend, no sale) has no row in this view.
         built["campaigns"] = [c for c in built.get("campaigns") or []
-                              if _line_of_campaign(c.get("campaign_name"), c.get("campaign_id")) == line
+                              if _line_of_campaign(c.get("campaign_name"), c.get("campaign_id"), c.get("account_id")) == line
                               or (c.get("spend") or 0) > 0 or (c.get("store_sales") or 0) > 0]
     adv = _advertising(rows, None, learned, facts) if ads.get("connected") and not shop_err else None
     spend = built["totals"]["spend"]
@@ -2773,7 +2773,9 @@ async def api_account(request: Request) -> dict:
 # Dec 6 2026 (Marwan): the loads funnel's PDP (Shopify 15557396955389, /products/spermfuel-loads) is the same SpermFuel+ on its own page; its sales are organs' too.
 # Dec 10 2026 (Marwan): QC1 was disabled; Core Supplements 2 (act_1329075789322021, ids ...0769) is the main account from the 9 Dec spermfuel campaign on. Untamed Hunter (15570965037309) is the new landing page's product.
 # campaign_from_id is one starting id or a tuple of them (one per ad account): a campaign counts for the line when its id has the same last 4 digits as a starting id and is >= it.
-LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline"),
+# Dec 23 2026 (Marwan: 'dont see my core operations campaign here'): Core Operations (act_1121302387595509) is the Untamed Hunter account; its ids don't share an ending, so the main line owns every campaign in that account by account id.
+LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline", "untamed"),
+                    "campaign_accounts": ("1121302387595509",),
                     "campaign_from_id": ("120251183489780610", "120255346374090769"),
                     "product_ids": ("15467646189821", "15557396955389", "15570965037309"),
                     "handles": ("bloodline-ancestral-fertility", "spermfuel-loads", "untamed-hunter")}}
@@ -2786,8 +2788,9 @@ def _req_line(request: Request) -> str:
     return v if v in LINES or v == REST_LINE else DEFAULT_LINE
 
 
-def _line_of_campaign(name: Any, campaign_id: Any = "") -> str:
+def _line_of_campaign(name: Any, campaign_id: Any = "", account_id: Any = "") -> str:
     n, cid = str(name or "").lower(), str(campaign_id or "").strip()
+    acct = str(account_id or "").strip().removeprefix("act_") or meta_ads.campaign_account(cid)
     for k, v in LINES.items():
         if any(w in n for w in v["campaign"]):
             return k
@@ -2796,6 +2799,8 @@ def _line_of_campaign(name: Any, campaign_id: Any = "") -> str:
             start = str(start or "")
             if start and cid.isdigit() and cid[-4:] == start[-4:] and int(cid) >= int(start):
                 return k
+        if acct and acct in v.get("campaign_accounts", ()):
+            return k
     return REST_LINE
 
 
@@ -2820,7 +2825,7 @@ def _line_of_fact(f: dict, camp_lines: dict) -> str:
     for a in (f.get("credit") or {}, f.get("meta_pick") or {}):     # "meta_says" never: the sale stays on its click
         cid = str(a.get("campaign_id") or "")
         got = camp_lines.get(cid) if cid in camp_lines else (
-            _line_of_campaign(a.get("campaign_name"), cid) if (a.get("campaign_name") or cid) else REST_LINE)
+            _line_of_campaign(a.get("campaign_name"), cid, a.get("account_id")) if (a.get("campaign_name") or cid) else REST_LINE)
         if got != REST_LINE:
             return got
     return REST_LINE
@@ -2828,10 +2833,10 @@ def _line_of_fact(f: dict, camp_lines: dict) -> str:
 
 def split_line(facts: list[dict], rows: list[dict], line: str) -> tuple[list[dict], list[dict]]:
     """The facts and ad rows of one product line."""
-    camp_lines = {str(r.get("campaign_id")): _line_of_campaign(r.get("campaign_name"), r.get("campaign_id"))
+    camp_lines = {str(r.get("campaign_id")): _line_of_campaign(r.get("campaign_name"), r.get("campaign_id"), r.get("account_id"))
                   for r in rows if r.get("campaign_id")}
     return ([f for f in facts if _line_of_fact(f, camp_lines) == line],
-            [r for r in rows if _line_of_campaign(r.get("campaign_name"), r.get("campaign_id")) == line])
+            [r for r in rows if _line_of_campaign(r.get("campaign_name"), r.get("campaign_id"), r.get("account_id")) == line])
 
 
 def campaign_rows(rows: list[dict]) -> dict:
@@ -2873,7 +2878,7 @@ async def api_campaigns(request: Request) -> dict:
     if level == "campaign" and request.query_params.get("line"):   # the switch's campaigns only
         line = _req_line(request)
         rows = [r for r in rows if _line_of_campaign(r.get("name") or r.get("campaign_name"),
-                                                     r.get("id") or r.get("campaign_id")) == line]
+                                                     r.get("id") or r.get("campaign_id"), r.get("account_id")) == line]
     if level == "campaign" and config.HIDDEN_CAMPAIGN_IDS:       # Dec 20 2026: old campaigns Marwan hid
         rows = [r for r in rows if str(r.get("id") or r.get("campaign_id") or "") not in config.HIDDEN_CAMPAIGN_IDS]
     built = campaign_rows(rows)

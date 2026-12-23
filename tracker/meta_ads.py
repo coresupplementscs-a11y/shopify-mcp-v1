@@ -351,6 +351,45 @@ def known_account_ads(account_id: str) -> tuple[set, set]:
     return set(got.get("ads") or []), set(got.get("campaigns") or [])
 
 
+# Which ad account each campaign is in, for hub lines that own a whole account (LINES "campaign_accounts").
+# Learned from reads that name both, kept in the database across restarts.
+_campaign_accounts: dict[str, Any] = {"db": None, "of": {}}
+
+
+def _campaign_map() -> dict:
+    if _campaign_accounts["db"] != db.DB_PATH:        # first use, or another database (tests)
+        try:
+            saved = json.loads(db.kv_get("campaign_accounts") or "{}")
+            _campaign_accounts.update(db=db.DB_PATH, of={str(c): str(a) for c, a in dict(saved).items()})
+        except (TypeError, ValueError):                 # a bad saved copy: start over
+            _campaign_accounts.update(db=db.DB_PATH, of={})
+        except Exception:                               # can't be read just now: asked again next time
+            log.warning("meta_ads: saved campaign accounts unreadable", exc_info=True)
+    return _campaign_accounts["of"]
+
+
+def note_campaign_account(campaign_id: Any, account_id: Any) -> None:
+    """Remember the ad account a campaign is in. Writes only when the pair is new. Never raises."""
+    cid, acct = str(campaign_id or "").strip(), str(account_id or "").strip().removeprefix("act_")
+    if not cid or not acct:
+        return
+    try:
+        known = _campaign_map()
+        if known.get(cid) == acct:
+            return
+        known[cid] = acct
+        if _campaign_accounts["db"] == db.DB_PATH:      # never write over a copy that couldn't be read
+            db.kv_set("campaign_accounts", json.dumps(known))
+    except Exception:
+        log.warning("meta_ads: could not save a campaign's account", exc_info=True)
+
+
+def campaign_account(campaign_id: Any) -> str:
+    """The ad account (digits, no act_) a campaign is in; "" when unknown. Never asks Meta."""
+    cid = str(campaign_id or "").strip()
+    return _campaign_map().get(cid, "") if cid else ""
+
+
 async def account_info(account_id: str) -> dict:
     key = f"acct:{account_id}"
     hit = _cached(key)
@@ -499,6 +538,7 @@ async def ad_insights(since: str, until: str, ttl: float = 300, accounts: Option
                     "meta_checkouts": checkouts(r.get("actions")),
                     **_split(r, rate),
                 })
+                note_campaign_account(r.get("campaign_id"), acct)
         except MetaReadError as e:
             errors.append(f"act_{acct}: {e}")
     result = {"connected": not errors, "rows": rows, "currency": currency, "accounts": read,
@@ -602,6 +642,7 @@ async def lifetime_ads(account_id: str, ttl: float = LIFETIME_TTL) -> tuple[list
             "thruplays": _action_total(r.get("video_thruplay_watched_actions")),
             "created": created.get(ad_id, ""),
         })
+        note_campaign_account(r.get("campaign_id"), acct)
     now = time.time()
     _lifetime_good[acct] = (now, rows)
     try:
@@ -682,6 +723,7 @@ async def campaign_daily_spend(since: str, until: str) -> Optional[dict]:
             for r in await _paged(f"act_{acct}/insights", {
                     "level": "campaign", "fields": "campaign_id,campaign_name,spend", "time_increment": 1,
                     "limit": 500, "time_range": json.dumps({"since": since, "until": until})}, ads_token()):
+                note_campaign_account(r.get("campaign_id"), acct)
                 day = str(r.get("date_start") or "")
                 if day:
                     out.setdefault(day, []).append({"campaign_id": str(r.get("campaign_id") or ""),
@@ -812,7 +854,8 @@ async def level_table(level: str, parent: str, since: str, until: str, ttl: floa
                        "delivery": _delivery(it), "created": str(it.get("created_time") or "")[:10],
                        **_metrics(stats.get(iid) or {}, currency, owner_rate)}
                 if level == "campaign":
-                    row.update(campaign_id=iid, campaign_name=row["name"], bid_strategy=bid_label(it),
+                    note_campaign_account(iid, _account_of(owner))
+                    row.update(account_id=_account_of(owner), campaign_id=iid, campaign_name=row["name"], bid_strategy=bid_label(it),
                                **_budget(it, "Ad set budget", owner_rate))
                 elif level == "adset":
                     own = it.get("bid_strategy")

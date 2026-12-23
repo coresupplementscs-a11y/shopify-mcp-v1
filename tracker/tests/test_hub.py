@@ -4229,6 +4229,68 @@ def test_a_campaign_made_after_organs_joins_the_main_line_whatever_its_name():
     assert [x["id"] for x in f] == ["1"] and [x["ad_id"] for x in r] == ["G1"]
 
 
+def test_the_core_operations_account_is_the_main_line_by_name_or_account():
+    # Dec 23 2026: act_1121302387595509's ids share no ending, so the account itself decides.
+    line, cid = hub._line_of_campaign, "52572999999952"
+    assert line("Untamed Hunter", "52572740455052") == "organs"                      # the name word
+    assert line("B2 Europe", cid) == "archive"                                       # account unknown
+    assert line("B2 Europe", cid, "1121302387595509") == "organs"
+    assert line("B2 Europe", cid, "act_1121302387595509") == "organs"
+    assert line("B2 Europe", cid, "999") == "archive"                                # another account
+    meta_ads.note_campaign_account(cid, "999")
+    assert line("B2 Europe", cid) == "archive"
+    meta_ads.note_campaign_account(cid, "act_1121302387595509")
+    assert line("B2 Europe", cid) == "organs"
+    assert line("sperm pt 3", "120250984445680610") == "archive"                     # old rules as before
+    assert line("Face Tightener Iraq", "120255536886350769") == "organs"
+    rows = [{"ad_id": "U1", "campaign_id": cid, "campaign_name": "B2 Europe"}]
+    assert hub.split_line([], rows, "organs")[1] == rows and hub.split_line([], rows, "archive")[1] == []
+
+
+def test_campaign_accounts_are_kept_in_the_database(monkeypatch):
+    writes, kv_set = [], db.kv_set
+    monkeypatch.setattr(db, "kv_set", lambda k, v: (writes.append(k), kv_set(k, v)))
+    meta_ads.note_campaign_account("52572999999952", "act_1121302387595509")
+    meta_ads.note_campaign_account("52572999999952", "1121302387595509")             # known: no second write
+    assert writes == ["campaign_accounts"]
+    meta_ads._campaign_accounts.update(db=None, of={})                               # a restart
+    assert meta_ads.campaign_account("52572999999952") == "1121302387595509"
+    assert meta_ads.campaign_account("1") == "" and meta_ads.campaign_account("") == ""
+
+
+def test_a_database_that_fails_never_breaks_the_campaign_accounts(monkeypatch):
+    def down(*a):
+        raise sqlite3.OperationalError("disk I/O error")
+    meta_ads._campaign_accounts.update(db=None, of={})
+    monkeypatch.setattr(db, "kv_get", down)
+    monkeypatch.setattr(db, "kv_set", down)
+    meta_ads.note_campaign_account("52572999999952", "1121302387595509")
+    assert meta_ads.campaign_account("52572999999952") == "1121302387595509"
+    assert meta_ads.campaign_account("1") == ""
+
+
+def test_meta_reads_remember_each_campaigns_ad_account(monkeypatch):
+    async def paged(path, params, token, max_pages=20):
+        if path.endswith("/campaigns"):
+            return [{"id": "C1", "name": "B2 Europe"}]
+        if path.endswith("/insights") and params.get("level") == "ad":
+            return [{"campaign_id": "C2", "ad_id": "A2", "spend": "1"}]
+        return []
+
+    async def info(account_id):
+        return {"currency": "USD"}
+
+    monkeypatch.setattr(meta_ads, "_paged", paged)
+    monkeypatch.setattr(meta_ads, "account_info", info)
+    monkeypatch.setattr(config, "META_AD_ACCOUNT_IDS", ["1121302387595509"])
+    meta_ads._cache.clear()
+    table = asyncio.run(meta_ads.level_table("campaign", "", "2026-12-23", "2026-12-23"))
+    assert table["rows"][0]["account_id"] == "1121302387595509"
+    asyncio.run(meta_ads.ad_insights("2026-12-23", "2026-12-23"))
+    assert [meta_ads.campaign_account(c) for c in ("C1", "C2")] == ["1121302387595509"] * 2
+    meta_ads._cache.clear()
+
+
 def test_the_watchdog_names_a_landing_page_that_lost_its_tracking(monkeypatch):
     monkeypatch.setattr(config, "META_PIXEL_ID", "1298114545063437")
     tracked = ("<script>fbq('init', '1298114545063437');var LP = 'https://t.example/lp';</script>"
