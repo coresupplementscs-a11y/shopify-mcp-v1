@@ -8,7 +8,7 @@ import collections
 
 CLOUDFLARE = "cloudflare"      # CF-Connecting-IP on a public event address
 RAILWAY = "railway"            # X-Real-IP
-FALLBACK = "fallback"          # neither named the visitor: the forwarded list or the peer
+FALLBACK = "fallback"          # the visitor was not named (on a public event address: no valid CF-Connecting-IP)
 
 _recent: collections.deque = collections.deque(maxlen=500)
 

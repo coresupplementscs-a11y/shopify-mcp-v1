@@ -3,7 +3,9 @@ and how many visitors share an address. Meta had been getting Railway's proxy as
 import time
 
 import pytest
+from starlette.requests import Request
 
+import app
 import db
 import ipstats
 import watchdog
@@ -61,7 +63,8 @@ def check() -> dict:
 
 @pytest.mark.parametrize("host, headers, kind", [
     (PUBLIC, {"cf-connecting-ip": VISITOR, "x-real-ip": "203.0.113.9"}, "cloudflare"),
-    (PUBLIC, {"x-real-ip": VISITOR}, "railway"),
+    (PUBLIC, {"x-real-ip": VISITOR}, "fallback"),                        # there Railway sees Cloudflare
+    (PUBLIC, {"cf-connecting-ip": "not-an-ip", "x-real-ip": VISITOR}, "fallback"),
     (RAILWAY, {"x-real-ip": VISITOR}, "railway"),
     (RAILWAY, {"cf-connecting-ip": VISITOR}, "fallback"),                # believed on the public host only
     (RAILWAY, {"x-forwarded-for": VISITOR}, "fallback"),
@@ -71,6 +74,16 @@ def check() -> dict:
 def test_each_kind_of_pick_is_told_apart(client, meta, host, headers, kind):
     post(client, "/e", host, **headers)
     assert ipstats.recent() == [kind]
+
+
+@pytest.mark.parametrize("cf", [None, "not-an-ip"])
+def test_without_cloudflares_header_the_public_host_picks_the_same_address_but_names_nobody(client, cf):
+    headers = {"host": PUBLIC, "x-real-ip": VISITOR, "x-forwarded-for": "6.6.6.6, 152.233.10.20"}
+    if cf:
+        headers["cf-connecting-ip"] = cf
+    scope = {"type": "http", "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
+    assert app._pick_ip(Request(scope)) == (VISITOR, ipstats.FALLBACK)
+    assert app._client_ip(Request(scope)) == VISITOR
 
 
 @pytest.mark.parametrize("path", EVENT_PATHS)

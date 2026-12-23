@@ -131,7 +131,8 @@ def _pick_ip(request: Request) -> tuple[str, str]:
     Without that it is what our trusted proxy saw: proxies append to
     X-Forwarded-For, so the caller controls the leftmost entries; take the one
     TRUSTED_PROXY_HOPS from the right and insist it is an IP address."""
-    if _on_public_host(request.scope):
+    public = _on_public_host(request.scope)
+    if public:
         visitor = _ip(request.headers.get("cf-connecting-ip", "").strip())
         if visitor:
             return visitor, ipstats.CLOUDFLARE
@@ -139,7 +140,8 @@ def _pick_ip(request: Request) -> tuple[str, str]:
     # thousands of visitors; its edge names the visitor in X-Real-IP.
     visitor = _ip(request.headers.get("x-real-ip", "").strip())
     if visitor:
-        return visitor, ipstats.RAILWAY
+        # On a public event address Railway sees Cloudflare, so X-Real-IP does not name the visitor there.
+        return visitor, ipstats.FALLBACK if public else ipstats.RAILWAY
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     if hops:
         cand = hops[-config.TRUSTED_PROXY_HOPS] if len(hops) >= config.TRUSTED_PROXY_HOPS else hops[0]
