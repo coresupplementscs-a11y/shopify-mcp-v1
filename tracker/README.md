@@ -193,6 +193,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" -o tracker.db https://<your-url>/ad
 | `GET /admin/net` | `ADMIN_TOKEN` (Bearer header only) | a request's address headers, to check the visitor's IP (Dec 23 2026) |
 | `/mcp` | `ADMIN_TOKEN` | MCP tools for Claude |
 | `GET /hub/api/pnl` | hub login | the P&L app's numbers for a range |
+| `GET`/`POST /hub/api/internal-watchdog`, `GET /hub/api/internal/ad-spend?from=&to=` | hub login (`POST` + `X-Hub-Request: 1`) | the PC's own watchdog runs (the "Internal systems" panel) and Meta spend per account next to the P&L's (Dec 23 2026) |
 | `GET /hub/api/proposals` | hub login | the watchdog's suggestions |
 | `POST /hub/api/proposals/{id}/approve` or `/dismiss` | hub login + `X-Hub-Request: 1` | act on one |
 

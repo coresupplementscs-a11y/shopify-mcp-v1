@@ -5136,3 +5136,173 @@ def test_hidden_campaign_ids_default_and_env_override(monkeypatch):
     assert config.HIDDEN_CAMPAIGN_IDS == {"111", "222"}
     monkeypatch.delenv("HIDDEN_CAMPAIGN_IDS")
     importlib.reload(config)
+
+
+# --- internal systems: the PC's watchdog and the ad spend it compares (Dec 23 2026) -----
+
+INTERNAL = "/hub/api/internal-watchdog"
+AD_SPEND = "/hub/api/internal/ad-spend?from=2026-12-01&to=2026-12-23"
+
+
+def internal_report(*checks, **over):
+    body = {"at": time.time() - 5, "host": "MARWAN-PC", "version": 1, "checks": list(checks)}
+    body.update(over)
+    return body
+
+
+def a_check(cid, status, **over):
+    return {"id": cid, "group": "Money", "name": cid.title(), "status": status, "detail": "d", **over}
+
+
+def test_internal_watchdog_stores_a_cleaned_report_and_nothing_else(client, monkeypatch):
+    ran = []
+    monkeypatch.setattr(watchdog, "tick", lambda *a, **k: ran.append("tick"))
+    monkeypatch.setattr(watchdog, "run_checks", lambda *a, **k: ran.append("checks"))
+    long = {"id": "i" * 80, "group": "g" * 60, "name": "n" * 100, "status": "exploded", "detail": "x" * 900}
+    r = client.post(INTERNAL, headers=POST, json=internal_report(
+        a_check("backup", "ok"), long, {"name": "no id", "status": "fail"}, {"id": "  ", "status": "fail"},
+        "not a check", a_check("odd", ["fail"], detail={"a": 1})))
+    assert r.status_code == 200 and r.json() == {"ok": True, "status": "ok"}
+    got = client.get(INTERNAL, headers=API).json()
+    checks = got["runs"][0]["checks"]
+    assert [c["id"] for c in checks] == ["backup", "i" * 60, "odd"]
+    assert [len(checks[1][k]) for k in ("id", "group", "name", "detail")] == [60, 40, 80, 600]
+    assert checks[1]["status"] == "skip" and checks[2]["status"] == "skip" and checks[2]["detail"] == ""
+    assert not ran and db.watchdog_runs(0) == []
+    assert client.get("/hub/api/proposals", headers=API).json()["proposals"] == []
+
+
+@pytest.mark.parametrize("statuses, overall", [
+    (["ok", "ok"], "ok"), (["ok", "warn", "skip"], "warn"), (["warn", "fail", "ok"], "fail"),
+    (["ok", "skip"], "ok"), (["skip", "skip"], "warn"), ([], "warn"), (["nonsense"], "warn")])
+def test_internal_watchdog_overall_is_the_worst_judged_check(client, statuses, overall):
+    checks = [a_check(f"c{i}", s) for i, s in enumerate(statuses)]
+    assert client.post(INTERNAL, headers=POST, json=internal_report(*checks)).json()["status"] == overall
+    assert client.get(INTERNAL, headers=API).json()["runs"][0]["status"] == overall
+
+
+def test_internal_watchdog_keeps_100_checks_and_never_cuts_a_failure(client):
+    checks = [a_check(f"c{i}", "ok") for i in range(130)] + [a_check("last", "fail")]
+    assert client.post(INTERNAL, headers=POST, json=internal_report(*checks)).json()["status"] == "fail"
+    kept = client.get(INTERNAL, headers=API).json()["runs"][0]["checks"]
+    assert len(kept) == 100 and kept[0]["id"] == "last"
+
+
+@pytest.mark.parametrize("body", [
+    "not json", "[1]", "{}", '{"at": 1, "host": "pc", "version": 1}',
+    '{"at": 1, "host": "pc", "version": 1, "checks": {}}', '{"at": 1, "host": "pc", "version": 2, "checks": []}',
+    '{"at": "now", "host": "pc", "version": 1, "checks": []}', '{"at": NaN, "host": "pc", "version": 1, "checks": []}',
+    '{"at": 1, "host": 5, "version": 1, "checks": []}', "[" * 100000],
+    ids=["text", "list", "empty", "no checks", "checks not a list", "version", "at", "nan", "host", "nested"])
+def test_internal_watchdog_refuses_what_isnt_a_report(client, body):
+    r = client.post(INTERNAL, headers={**POST, "Content-Type": "application/json"}, content=body)
+    assert r.status_code == 400 and "error" in r.json()
+    assert client.get(INTERNAL, headers=API).json()["runs"] == []
+
+
+def test_internal_endpoints_need_the_admin_login(client):
+    body = internal_report(a_check("a", "ok"))
+    assert client.get(INTERNAL).status_code == 401
+    assert client.get(AD_SPEND).status_code == 401
+    assert client.post(INTERNAL, json=body).status_code == 401
+    assert client.post(INTERNAL, headers={"Authorization": "Bearer wrong", "X-Hub-Request": "1"},
+                       json=body).status_code == 401
+    assert client.post(INTERNAL, headers=API, json=body).status_code == 403
+    assert db.internal_runs(0) == []
+
+
+def test_internal_watchdog_history_is_a_day_newest_first_and_pruned_after_a_week(client, monkeypatch):
+    now = time.time()
+    real = time.time
+    empty = client.get(INTERNAL, headers=API).json()
+    assert empty["runs"] == [] and empty["last_at"] is None and empty["stale_after"] == 2700
+    for hours, name in ((8 * 24, "old"), (30, "yesterday"), (2, "earlier")):
+        monkeypatch.setattr(db.time, "time", lambda h=hours: real() - h * 3600)
+        db.add_internal_run(real(), "pc", "ok", [a_check(name, "ok")])
+    monkeypatch.setattr(db.time, "time", real)
+    client.post(INTERNAL, headers=POST, json=internal_report(a_check("latest", "ok"), at=1234.5))
+    got = client.get(INTERNAL, headers=API).json()
+    assert [r["checks"][0]["id"] for r in got["runs"]] == ["latest", "earlier"]
+    first = got["runs"][0]
+    assert set(first) == {"at", "reported_at", "host", "status", "checks"}
+    assert first["reported_at"] == 1234.5 and first["host"] == "MARWAN-PC" and abs(first["at"] - now) < 30
+    assert got["last_at"] == first["at"] and abs(got["now"] - now) < 30
+    assert [r["results"][0]["id"] for r in db.internal_runs(0)] == ["yesterday", "earlier", "latest"]
+
+
+def spend_fakes(monkeypatch, meta_down=(), pnl_status=200):
+    """Three ad accounts (one spent nothing) and a P&L, faked. Returns the requests made."""
+    seen = []
+    spend = {"111": "100.50", "222": "40", "333": None}
+
+    def graph(request):
+        seen.append((request.method, request.url.host, request.url.path))
+        path = request.url.path
+        if path.endswith("/me/adaccounts"):
+            return httpx.Response(200, json={"data": [
+                {"id": "act_111", "name": "Main", "currency": "USD"},
+                {"id": "act_222", "name": "Canada", "currency": "CAD"},
+                {"id": "act_333", "name": "Idle", "currency": "USD"}]})
+        acct = re.search(r"act_(\d+)/insights", path).group(1)
+        assert json.loads(request.url.params["time_range"]) == {"since": "2026-12-01", "until": "2026-12-23"}
+        if acct in meta_down:
+            return httpx.Response(400, json={"error": {"message": "No permission", "code": 200}})
+        return httpx.Response(200, json={"data": [{"spend": spend[acct]}] if spend[acct] else []})
+
+    def books(request):
+        seen.append((request.method, request.url.host, request.url.path))
+        if pnl_status != 200:
+            return httpx.Response(pnl_status, text="down")
+        assert dict(request.url.params) == {"from": "2026-12-01", "to": "2026-12-23", "product": "all"}
+        return httpx.Response(200, json={
+            "version": 2, "generated_at": "2026-12-23T10:00:00Z", "all": {"kpi": {"spend": 129.62}},
+            "last_sync": {"meta": {"ran_at": "2026-12-23 09:55:00", "status": "ok"}}})
+
+    meta_ads._cache.clear()
+    hub._ad_spend.clear()
+    monkeypatch.setattr(meta_ads, "_client", httpx.AsyncClient(transport=httpx.MockTransport(graph)))
+    monkeypatch.setattr(pnl, "_client", httpx.AsyncClient(transport=httpx.MockTransport(books)))
+    return seen
+
+
+def test_ad_spend_puts_every_account_next_to_the_pnls_figure_and_keeps_it(client, monkeypatch):
+    seen = spend_fakes(monkeypatch)
+    r = client.get(AD_SPEND, headers=API)
+    got = r.json()
+    assert got["from"] == "2026-12-01" and got["to"] == "2026-12-23"
+    assert got["meta"] == {"error": None, "accounts": [
+        {"id": "111", "name": "Main", "currency": "USD", "spend": 100.5},
+        {"id": "222", "name": "Canada", "currency": "CAD", "spend": 40.0}]}
+    assert got["pnl"]["spend"] == 129.62 and got["pnl"]["currency"] == "USD" and got["pnl"]["error"] is None
+    assert got["pnl"]["generated_at"] == "2026-12-23T10:00:00Z"
+    assert got["pnl"]["last_sync"]["meta"] == {"ran_at": "2026-12-23T09:55:00Z", "status": "ok"}
+    assert {m for m, _, _ in seen} == {"GET"} and not any("/sync" in p for _, _, p in seen)
+    assert not any(s in r.text for s in SECRETS)
+    calls = len(seen)
+    pnl.reset()
+    assert client.get(AD_SPEND, headers=API).json() == got and len(seen) == calls    # from memory
+    hub._ad_spend[("2026-12-01", "2026-12-23")] = (time.time() - 1, got)            # half an hour later
+    client.get(AD_SPEND, headers=API)
+    assert len(seen) > calls
+
+
+def test_ad_spend_says_which_side_failed_instead_of_breaking(client, monkeypatch):
+    spend_fakes(monkeypatch, meta_down=("222",))
+    got = client.get(AD_SPEND, headers=API).json()
+    assert [a["id"] for a in got["meta"]["accounts"]] == ["111"]
+    assert "Canada (222): No permission" in got["meta"]["error"] and got["pnl"]["spend"] == 129.62
+    spend_fakes(monkeypatch, pnl_status=502)
+    pnl.reset()
+    got = client.get(AD_SPEND, headers=API).json()
+    assert got["pnl"]["spend"] is None and "502" in got["pnl"]["error"] and len(got["meta"]["accounts"]) == 2
+    hub._ad_spend.clear()
+    monkeypatch.setattr(meta_ads, "_client", httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(400, json={"error": {"message": "Bad token", "code": 190}}))))
+    r = client.get(AD_SPEND, headers=API)
+    assert r.status_code == 200 and r.json()["meta"]["accounts"] == [] and "Bad token" in r.json()["meta"]["error"]
+
+
+@pytest.mark.parametrize("query", ["", "?from=2026-12-01", "?from=20261201&to=20261223",
+                                   "?from=2026-13-01&to=2026-12-23", "?from=2026-12-23&to=2026-12-01"])
+def test_ad_spend_wants_two_days(client, query):
+    assert client.get("/hub/api/internal/ad-spend" + query, headers=API).status_code == 400

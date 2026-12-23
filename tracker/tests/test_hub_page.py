@@ -17,7 +17,7 @@ import hub_page
 
 API_PATHS = ("/hub/api/pnl", "/hub/api/overview", "/hub/api/orders", "/hub/api/creatives", "/hub/api/assists",
              "/hub/api/funnel", "/hub/api/proposals", "/hub/api/watchdog", "/hub/api/watchdog/run", "/hub/api/resend/",
-             "/hub/api/test-event")
+             "/hub/api/test-event", "/hub/api/internal-watchdog")
 PAGE = hub_page.HUB_HTML
 CSS = re.search(r"<style>(.*?)</style>", PAGE, re.S).group(1)
 
@@ -96,7 +96,7 @@ if (src.indexOf(hook) < 0) { console.error('hook line not found'); process.exit(
 src = src.replace(hook, '  globalThis.H = {renderPnl: renderPnl, renderFunnel: renderFunnel, ' +
   'renderCreatives: renderCreatives, renderOrders: renderOrders, renderAssists: renderAssists, ' +
   'renderApprovals: renderApprovals, renderHeader: renderHeader, decide: decide, S: S, secEl: secEl, ' +
-  'loadSection: loadSection, resendMsg: resendMsg, secBody: secBody, renderBackend: renderBackend, renderDatabase: renderDatabase, renderCdb: renderCdb, CDB: CDB};\n' + hook);
+  'loadSection: loadSection, resendMsg: resendMsg, secBody: secBody, renderBackend: renderBackend, renderDatabase: renderDatabase, renderCdb: renderCdb, CDB: CDB, renderInternal: renderInternal, showInternalRun: showInternalRun};\n' + hook);
 const els = {};
 function node(key) {
   const n = {key, id: key.charAt(0) === '#' ? key.slice(1) : '', dataset: {}, value: '', disabled: false, hidden: false,
@@ -175,6 +175,8 @@ const run = {
   },
   resend: (d) => H.resendMsg(d),
   load: (d) => { answers = {['/hub/api/' + d[0]]: d[2]}; return H.loadSection(d[0]).then(() => H.secBody(d[1]).innerHTML); },
+  internal: (d) => { H.renderInternal(d); return H.secBody('internal').innerHTML; },
+  internalTick: (d) => { H.renderInternal(d[0]); H.showInternalRun(d[1]); return el('#internalDetail').innerHTML; },
   checks: (d) => { answers = {'/hub/api/watchdog/run': d}; el('#runChecks').onclick(); return wait().then(() => el('#runMsg').innerHTML); },
 };
 (async () => {
@@ -1201,3 +1203,42 @@ def test_creative_db_table_filters_and_the_row_that_opens_in_place(tmp_path):
     # The filter shows one status; an empty table says so.
     assert needs["html"].count('class="cdb-row') == 1 and "Static" in needs["html"] and "It was HIM" not in needs["html"]
     assert "No ad has crossed a rule yet." in empty["html"] and empty["badge"] == "0" and empty["hidden"] is True
+
+
+# --- the Internal systems panel (Dec 23 2026) -----
+
+def test_internal_systems_panel_sits_under_tracking_health_and_loads_with_one_call():
+    assert PAGE.index('id="sec-status"') < PAGE.index('id="sec-internal"') < PAGE.index('id="sec-quality"')
+    assert "Internal systems" in PAGE and "internal: ['internal']" in PAGE
+    assert "internal: function () { return '/hub/api/internal-watchdog'; }" in PAGE
+    assert "internal: renderInternal" in PAGE and "internal: 'runs'" in PAGE
+    assert "closest('[data-irun]')" in PAGE and 'id="internalDetail"' in PAGE
+
+
+@needs_node
+def test_internal_systems_panel_never_shows_the_unchecked_as_fine(tmp_path):
+    now = time.time()
+    checks = [{"id": "a", "group": "Money", "name": "Books", "status": "ok", "detail": "fine"},
+              {"id": "b", "group": "Jobs", "name": "Backup", "status": "warn", "detail": "late"},
+              {"id": "c", "group": "Tools", "name": "Core Hub", "status": "fail", "detail": "<b>down</b>"},
+              {"id": "d", "group": "Tools", "name": "Wise", "status": "skip", "detail": "no key"}]
+    run = {"at": now - 300, "reported_at": now - 300, "host": "PC", "status": "fail", "checks": checks}
+    old = {**run, "at": now - 7200, "status": "ok", "checks": checks[:1]}
+    base = {"now": now, "stale_after": 2700}
+    fresh, stale, gone, never, detail = _render(tmp_path, [
+        ["internal", {**base, "last_at": run["at"], "runs": [run, old]}],
+        ["internal", {**base, "last_at": old["at"], "runs": [old]}],
+        ["internal", {**base, "last_at": now - 3 * 86400, "runs": []}],
+        ["internal", {**base, "last_at": None, "runs": []}],
+        ["internalTick", [{**base, "last_at": run["at"], "runs": [run, old]}, str(old["at"])]],
+    ], raw=True)
+    assert '<div class="headline">Broken</div>' in fresh and "last report 5 min ago" in fresh
+    assert fresh.index("Tools \u00b7 Core Hub") < fresh.index("Jobs \u00b7 Backup")        # worst first
+    assert "&lt;b&gt;down" in fresh and "<b>down" not in fresh
+    assert "1 check passing" in fresh and "Not checked: Wise (no key)" in fresh
+    assert fresh.count('data-irun="') == 2 and "data-run=" not in fresh
+    assert '<span class="light fail"' in stale and "Not reporting" in stale and "2 h ago" in stale
+    assert "1 check passing at the last report" in stale and "All good</div>" not in stale
+    assert "Not reporting" in gone and "3 days ago" in gone
+    assert "Not set up yet" in never and '<span class="light "' in never and "strip" not in never
+    assert "Report at " in detail and "All good" in detail and "data-close-irun" in detail

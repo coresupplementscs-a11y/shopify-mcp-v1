@@ -101,6 +101,16 @@ CREATE TABLE IF NOT EXISTS watchdog_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_watchdog_run_at ON watchdog_runs(run_at);
 
+CREATE TABLE IF NOT EXISTS internal_runs (  -- the PC's own watchdog (internal systems), one row per report
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_at       REAL NOT NULL,           -- when the tracker received it
+    reported_at  REAL NOT NULL,           -- the script's own clock
+    host         TEXT NOT NULL,
+    status       TEXT NOT NULL,           -- ok | warn | fail
+    results      TEXT NOT NULL            -- JSON list of checks
+);
+CREATE INDEX IF NOT EXISTS idx_internal_run_at ON internal_runs(run_at);
+
 CREATE TABLE IF NOT EXISTS emq_snapshots (
     pixel_id    TEXT NOT NULL,
     event_name  TEXT NOT NULL,
@@ -1449,6 +1459,30 @@ def watchdog_runs(since: float) -> list[dict]:
     for r in rows:
         r["results"] = json.loads(r["results"])
     return rows
+
+
+def add_internal_run(reported_at: float, host: str, status: str, results: list[dict]) -> None:
+    now = time.time()
+    with _lock:
+        _c().execute("INSERT INTO internal_runs (run_at, reported_at, host, status, results) VALUES (?,?,?,?,?)",
+                     (now, reported_at, host, status, json.dumps(results)))
+        _c().execute("DELETE FROM internal_runs WHERE run_at < ?", (now - 7 * 86400,))
+
+
+def internal_runs(since: float) -> list[dict]:
+    with _lock:
+        rows = _rows(_c().execute(
+            "SELECT run_at, reported_at, host, status, results FROM internal_runs WHERE run_at>=? ORDER BY run_at",
+            (since,)))
+    for r in rows:
+        r["results"] = json.loads(r["results"])
+    return rows
+
+
+def last_internal_run_at() -> Optional[float]:
+    with _lock:
+        row = _c().execute("SELECT MAX(run_at) FROM internal_runs").fetchone()
+    return row[0]
 
 
 def add_emq_snapshot(pixel_id: str, scores: dict[str, Optional[float]]) -> None:

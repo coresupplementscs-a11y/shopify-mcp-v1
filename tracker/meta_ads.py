@@ -735,6 +735,36 @@ async def campaign_daily_spend(since: str, until: str) -> Optional[dict]:
     return _store(key, out, 300)
 
 
+async def every_account_spend(since: str, until: str) -> dict:
+    """Spend per ad account for [since, until] over EVERY account the ads token can see, not only
+    META_AD_ACCOUNT_IDS, so an account nobody configured shows up: {"accounts": [{"id", "name",
+    "currency", "spend"}], "error": None or text}. Spend is in each account's own currency;
+    accounts that spent nothing are left out. Not cached here; reads only."""
+    token = ads_token()
+    try:
+        found = await _paged("me/adaccounts", {"fields": "id,name,currency", "limit": 200}, token)
+    except MetaReadError as e:
+        return {"accounts": [], "error": f"Couldn't list the ad accounts: {e}"}
+    accounts, unread = [], []
+    for a in found:
+        acct = str(a.get("id") or "").removeprefix("act_")
+        if not acct:
+            continue
+        name = str(a.get("name") or acct)
+        try:
+            rows = await _paged(f"act_{acct}/insights", {
+                "level": "account", "fields": "spend",
+                "time_range": json.dumps({"since": since, "until": until})}, token)
+        except MetaReadError as e:
+            unread.append(f"{name} ({acct}): {e}")
+            continue
+        spend = round(sum(_num(r.get("spend")) for r in rows), 2)
+        if spend:
+            accounts.append({"id": acct, "name": name, "currency": str(a.get("currency") or ""), "spend": spend})
+    accounts.sort(key=lambda x: -x["spend"])
+    return {"accounts": accounts, "error": "Couldn't read " + "; ".join(unread) if unread else None}
+
+
 # --- the campaign table (Ads Manager's columns) ------------------------------------
 
 CHECKOUT_TYPES = ("omni_initiated_checkout", "initiate_checkout", "offsite_conversion.fb_pixel_initiate_checkout")

@@ -36,6 +36,13 @@ Shopify's `landing_site` is the buyer's FIRST landing page (kept ~2 weeks), not 
 
 The visitor's IP (Dec 23, 2026): until `cdc355a` Meta got Railway's proxy address for almost every visitor. The watchdog's "Visitors' own addresses" check (`visitor_ips`) now watches for that (on the public host only Cloudflare's header counts as naming the visitor); `GET /admin/net` shows what the tracker picks.
 
+## Internal systems watchdog (Dec 23, 2026)
+A second watchdog for the owner's PC (local tools, scheduled jobs, money files, P&L), shown in the hub under Tracking health as "Internal systems". It is separate from the tracking watchdog: its runs are only stored and shown, with no alerts or suggestions.
+- What posts to it: a script on the PC (outside this repo), every 15 minutes, with the admin Bearer token and `X-Hub-Request: 1`: `POST /hub/api/internal-watchdog` `{"at", "host", "version": 1, "checks": [{"id","group","name","status","detail"}]}`. Status is `ok`, `warn`, `fail` or `skip`; anything else is stored as `skip`. Overall = the worst of ok/warn/fail; a run with no judged check is `warn`. Runs live in `internal_runs` for 7 days.
+- `GET /hub/api/internal-watchdog`: `{"now", "stale_after": 2700, "last_at", "runs"}`, the last 24 h, newest first.
+- Stale rule: no run for 45 minutes shows a red "Not reporting"; none ever shows a grey "Not set up yet". `skip` checks are listed as "Not checked", never counted as passing.
+- `GET /hub/api/internal/ad-spend?from=&to=` (read only, kept 30 minutes): spend of every ad account the Meta ads token sees, each in its own currency, and the P&L's `all.kpi.spend` (USD) for the same days. The P&L adds up only the accounts listed in its `util.js` `AD_ACCOUNT_IDS`, turns CAD into USD at its own rate (`fx:cad`, else 0.703) and leaves out campaigns marked "ignored".
+
 ## What has NOT been verified
 The batch 4B hub page (black and white redesign, the P&L section, new section order) was checked with mock data in headless Edge at 1280px and 375px, and its copied P&L code was run against the P&L page's own code on saved live payloads for all six ranges (identical numbers). It has not been opened against the live APIs yet.
 

@@ -932,6 +932,16 @@ footer a,.linkbtn{color:var(--dim)}
     </details>
   </section>
 
+  <section class="sec" id="sec-internal" aria-labelledby="h-internal">
+    <div class="sec-h">
+      <div><h2 id="h-internal">Internal systems</h2><div class="sub">Your PC: local tools, scheduled jobs, money files and the P&amp;L.</div></div>
+      <span class="spin" aria-hidden="true"></span>
+    </div>
+    <div class="sec-msg"></div>
+    <div class="sec-body"></div>
+    <div id="internalDetail"></div>
+  </section>
+
   <section class="sec" id="sec-quality" style="display:none" aria-labelledby="h-quality">
     <div class="sec-h">
       <div><h2 id="h-quality">Match quality</h2><div class="sub">How well Meta can tie your events to real people. Meta scores it out of 10; 7 or more is good.</div></div>
@@ -1502,13 +1512,13 @@ var PNL = (function () {
   var REFRESH_MS = 60000;
   // One API call feeds these page sections.
   // Nov 19 2026: Assists, Last link click, Match quality and Tools are off the page (Marwan: "remove the fillers").
-  var SECTIONS = {overview: ['status'], proposals: ['approvals'], pnl: ['pnl'], funnel: ['funnel'],
+  var SECTIONS = {overview: ['status'], internal: ['internal'], proposals: ['approvals'], pnl: ['pnl'], funnel: ['funnel'],
                   creatives: ['creatives'], orders: ['orders'], campaigns: ['campaigns']};
   // The range tabs drive these. The P&L has its own chips; health and match quality have no range.
   var RANGED = ['funnel', 'campaigns', 'creatives', 'orders'];
   var S = {emRange: '7d', range: 'today', group: 'adset', funnel: 'meta', fdata: null, pnl: 'today', pnlUrl: '', tz: '', seq: {},
            lastLoad: 0, timer: null, ov: null, rng: null, leaving: false, resent: new Map(), closed: new Set(),
-           props: [], decided: new Map(), running: new Map(), wd: null, wdAt: 0, wdP: null, beRange: '30d', be: null, dbRange: '30d', db: null,
+           props: [], decided: new Map(), running: new Map(), wd: null, wdAt: 0, wdP: null, internal: null, beRange: '30d', be: null, dbRange: '30d', db: null,
            dbCountries: false, dbProducts: false};
 
   function $(sel) { return document.querySelector(sel); }
@@ -1666,6 +1676,7 @@ var PNL = (function () {
 
   var URLS = {
     overview: function () { return '/hub/api/overview?range=today'; },
+    internal: function () { return '/hub/api/internal-watchdog'; },
     proposals: function () { return '/hub/api/proposals'; },
     pnl: function () { var r = PNL.rangeFor(S.pnl); return '/hub/api/pnl?from=' + r.from + '&to=' + r.to; },
     orders: function () { return '/hub/api/orders?range=' + S.range + '&limit=100&line=' + S.line; },
@@ -1680,11 +1691,11 @@ var PNL = (function () {
   };
   var RENDER = {status: renderStatus, quality: renderQuality, approvals: renderApprovals, pnl: renderPnl,
                 orders: renderOrders, creatives: renderCreatives, assists: renderAssists, funnel: renderFunnel,
-                campaigns: renderCampaigns};
+                campaigns: renderCampaigns, internal: renderInternal};
   // A crash on the server comes back as HTTP 200 holding only an `error`, and so does a P&L that
   // didn't answer. A real answer always has its section's main field, even when it carries a note.
   var MAIN_KEY = {overview: 'status', proposals: 'proposals', pnl: 'pnl', orders: 'orders', creatives: 'campaigns',
-                  assists: 'rows', funnel: 'steps', campaigns: 'rows'};
+                  assists: 'rows', funnel: 'steps', campaigns: 'rows', internal: 'runs'};
 
   function loadSection(name) {
     if (!SECTIONS[name]) return Promise.resolve();
@@ -2081,7 +2092,7 @@ var PNL = (function () {
     return (list || []).slice().sort(function (a, b) { return RANK[lvl(b.status)] - RANK[lvl(a.status)]; });
   }
 
-  function strip(timeline, nowMs) {
+  function strip(timeline, nowMs, pick) {          // pick: the attribute a tick click is told by
     var start = nowMs - 86400000;
     var counts = {ok: 0, warn: 0, fail: 0};
     var runs = (timeline || []).map(function (r) { return {at: r.at, ms: toMs(r.at), s: lvl(r.status)}; })
@@ -2091,7 +2102,7 @@ var PNL = (function () {
     var ticks = runs.map(function (r) {
       counts[r.s]++;
       var left = Math.min(100, Math.max(0, (r.ms - start) / 864000));
-      return '<i class="tick ' + r.s + '" style="left:' + left.toFixed(2) + '%" data-run="' + esc(r.at) +
+      return '<i class="tick ' + r.s + '" style="left:' + left.toFixed(2) + '%" ' + (pick || 'data-run') + '="' + esc(r.at) +
         '" data-tip="' + esc(fmtClock(r.at, true) + ': ' + HEAD[r.s] + '. Click or tap for details.') + '"></i>';
     }).join('');
     var label = runs.length + ' checks in 24 hours: ' + counts.ok + ' all good, ' + counts.warn + ' needed a look, ' + counts.fail + ' broken';
@@ -2174,6 +2185,49 @@ var PNL = (function () {
     }, function (e) {
       if (!e.leaving) box.innerHTML = '<span class="err-t">Couldn\'t load the history: ' + esc(e.message) + '</span>';
     });
+  }
+
+  // --- internal systems: the PC's own watchdog ----------------------------------------
+  // A check as a tile, labelled by its group.
+  function internalTile(c) {
+    return tile({status: c.status, name: (c.group ? c.group + ' \u00b7 ' : '') + (c.name || c.id), detail: c.detail});
+  }
+  // Failures and warnings, then what passed (folded), then what wasn't checked: a skip is never green.
+  function internalChecks(checks, then) {
+    var all = objects(checks);
+    var bad = bySeverity(all.filter(function (c) { return c.status === 'fail' || c.status === 'warn'; }));
+    var good = all.filter(function (c) { return c.status === 'ok'; });
+    var skip = all.filter(function (c) { return c.status === 'skip'; });
+    return (bad.length ? '<div class="checks">' + bad.map(internalTile).join('') + '</div>' : '') +
+      (good.length ? '<details class="mini"><summary>' + esc(plural(good.length, 'check', 'checks')) + ' passing' + then +
+        '</summary><div class="checks">' + good.map(internalTile).join('') + '</div></details>' : '') +
+      (skip.length ? '<div class="sub" style="margin-top:12px">Not checked: ' + esc(skip.map(function (c) {
+        return (c.name || c.id) + (c.detail ? ' (' + c.detail + ')' : '');
+      }).join('; ')) + '</div>' : '') +
+      (all.length ? '' : '<div class="sub">The last report held no checks.</div>');
+  }
+  function renderInternal(d) {
+    var runs = objects(d.runs), last = runs[0];
+    S.internal = runs;
+    var at = last ? last.at : d.last_at;
+    var stale = isNum(at) && +d.now - at > +d.stale_after;
+    var L = !isNum(at) ? '' : stale ? 'fail' : lvl(last && last.status);
+    var words = !isNum(at) ? 'Not set up yet' : stale ? 'Not reporting' : PILL[L];
+    secBody('internal').innerHTML =
+      '<div class="status-top"><span class="light ' + L + '" role="img" aria-label="' + words + '"></span><div class="status-text">' +
+        '<div class="headline">' + words + '</div><div class="sub">' +
+        esc(!isNum(at) ? 'The PC has not sent a report yet.'
+          : stale ? "The PC's watchdog last reported " + agoText(at) + '. The PC may be off, asleep or the job stopped.'
+          : 'Checks every 15 minutes on the PC, last report ' + agoText(at) + '.') +
+      '</div></div></div>' +
+      (last ? internalChecks(last.checks, stale ? ' at the last report' : '') : '') +
+      (isNum(at) ? '<div class="wd">' + strip(runs, toMs(d.now), 'data-irun') + '</div>' : '');
+  }
+  function showInternalRun(at) {
+    var run = (S.internal || []).filter(function (r) { return String(r.at) === at; })[0];
+    $('#internalDetail').innerHTML = !run ? '<div class="run sub">That report is no longer shown.</div>'
+      : '<div class="run"><div class="run-h"><b>Report at ' + esc(fmtClock(run.at, true)) + ': ' + PILL[lvl(run.status)] + '</b>' +
+        '<button class="btn sm" type="button" data-close-irun>Close</button></div>' + internalChecks(run.checks, '') + '</div>';
   }
 
   // --- shopper funnel ---------------------------------------------------------------
@@ -3215,6 +3269,8 @@ var PNL = (function () {
     if ((el = t.closest('[data-funnel]'))) return setFunnel(el.dataset.funnel);
     if ((el = t.closest('[data-retry]'))) return loadSection(el.dataset.retry);
     if ((el = t.closest('[data-run]'))) return showRun(el.dataset.run);
+    if ((el = t.closest('[data-irun]'))) return showInternalRun(el.dataset.irun);
+    if (t.closest('[data-close-irun]')) $('#internalDetail').innerHTML = '';
     if ((el = t.closest('[data-resend]'))) return resend(el);
     if ((el = t.closest('[data-approve]'))) return decide(el, 'approve');
     if ((el = t.closest('[data-dismiss]'))) return decide(el, 'dismiss');

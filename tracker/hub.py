@@ -23,6 +23,9 @@ top section shows the P&L's own numbers, read through /hub/api/pnl.
   GET  /hub/api/creative-db/new?since=<unix>     ads flagged after that moment (the local alarm's feed)
   GET  /hub/api/watchdog         the last 24 h of health checks
   POST /hub/api/watchdog/run     run the checks now
+  GET  /hub/api/internal-watchdog  the last 24 h of the PC's own checks (internal systems)
+  POST /hub/api/internal-watchdog  the PC's script reports one run; stored, nothing else happens
+  GET  /hub/api/internal/ad-spend  Meta spend of every ad account next to the P&L's, for one range
   POST /hub/api/resend/{id}      re-send one order to Meta (never one placed before go-live)
   POST /hub/api/test-event       send a Test Events PageView
   GET  /hub/api/proposals        fixes the watchdog suggests, waiting for a yes
@@ -3439,6 +3442,120 @@ async def api_watchdog(request: Request) -> dict:
                      for r in reversed(runs[-300:])]}
 
 
+# --- internal systems: the PC's own watchdog ------------------------------------------
+# A script on the owner's PC checks his local tools, scheduled jobs and money files and posts each
+# run here. These runs are only stored and shown: nothing in the tracking watchdog reads them.
+
+INTERNAL_STALE_AFTER = 45 * 60          # no report for this long: the panel says so
+INTERNAL_MAX_CHECKS = 100
+INTERNAL_CUTS = {"id": 60, "group": 40, "name": 80, "detail": 600}
+_INTERNAL_WORST = {"fail": 0, "warn": 1, "skip": 2, "ok": 3}
+
+
+def _cut(v: Any, n: int) -> str:
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+        return ""
+    # A lone surrogate would break both the database and the reply.
+    return str(v)[:n].encode("utf-8", "replace").decode("utf-8")
+
+
+def _internal_report(body: Any) -> Optional[tuple[float, str, str, list[dict]]]:
+    """(reported_at, host, overall status, cleaned checks) of a posted run, or None when the body
+    isn't one. Long texts are cut, an unknown status is "skip", entries without an id are dropped."""
+    if not isinstance(body, dict) or body.get("version") != 1 or not isinstance(body.get("checks"), list):
+        return None
+    at, host = body.get("at"), body.get("host")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not isinstance(host, str):
+        return None
+    if not 0 <= at < 1e11:                     # also refuses NaN and infinity
+        return None
+    checks = []
+    for c in body["checks"]:
+        if not isinstance(c, dict):
+            continue
+        check = {k: _cut(c.get(k), n) for k, n in INTERNAL_CUTS.items()}
+        check["id"] = check["id"].strip()
+        if check["id"]:
+            check["status"] = c.get("status") if c.get("status") in ("ok", "warn", "fail", "skip") else "skip"
+            checks.append(check)
+    if len(checks) > INTERNAL_MAX_CHECKS:      # keep the worst, so a failure is never the one cut off
+        checks = sorted(checks, key=lambda c: _INTERNAL_WORST[c["status"]])[:INTERNAL_MAX_CHECKS]
+    judged = {c["status"] for c in checks}
+    status = "fail" if "fail" in judged else "warn" if "warn" in judged else "ok" if "ok" in judged else "warn"
+    return float(at), _cut(host, 80), status, checks
+
+
+async def api_internal_watchdog_report(request: Request) -> Response:
+    try:
+        report = _internal_report(await request.json())
+    except Exception:                          # not JSON, or nested too deep to read
+        report = None
+    if report is None:
+        return _json({"error": 'Expected {"at", "host", "version": 1, "checks": [...]}.'}, 400)
+    at, host, status, checks = report
+    db.add_internal_run(at, host, status, checks)
+    return _json({"ok": True, "status": status})
+
+
+async def api_internal_watchdog(request: Request) -> dict:
+    now = time.time()
+    runs = db.internal_runs(now - 86400)
+    # last_at also covers a PC silent for over a day, which leaves `runs` empty.
+    return {"now": now, "stale_after": INTERNAL_STALE_AFTER, "last_at": db.last_internal_run_at(),
+            "runs": [{"at": r["run_at"], "reported_at": r["reported_at"], "host": r["host"],
+                      "status": r["status"], "checks": r["results"]} for r in reversed(runs[-300:])]}
+
+
+AD_SPEND_TTL = 30 * 60
+_ad_spend: dict[tuple[str, str], tuple[float, dict]] = {}   # (from, to) -> (good until, answer)
+
+
+async def _meta_spend_side(frm: str, to: str) -> dict:
+    try:
+        return await meta_ads.every_account_spend(frm, to)
+    except Exception as e:
+        log.exception("hub: ad spend from Meta failed")
+        return {"accounts": [], "error": f"Couldn't read Meta ({type(e).__name__})."}
+
+
+async def _pnl_spend_side(frm: str, to: str) -> dict:
+    # The P&L turns every account's spend into USD before adding it up (its db.js SPEND_ROW_V2).
+    out = {"spend": None, "currency": "USD", "generated_at": None, "last_sync": None, "error": None}
+    try:
+        report = await pnl.report(frm, to)      # GET only: never asks the P&L to sync
+        figures = report["pnl"]
+        spend = ((figures.get("all") or {}).get("kpi") or {}).get("spend")
+        out.update(spend=spend, generated_at=figures.get("generated_at"), last_sync=report["last_sync"])
+        if spend is None:
+            out["error"] = "The P&L's answer had no ad spend figure."
+    except pnl.PnlError as e:
+        out["error"] = str(e)
+    except Exception as e:
+        log.exception("hub: ad spend from the P&L failed")
+        out["error"] = f"Couldn't read the P&L ({type(e).__name__})."
+    return out
+
+
+async def api_internal_ad_spend(request: Request) -> Response:
+    """Meta's spend per ad account (every account the token sees) and the P&L's own figure for the
+    same days, for the PC's watchdog to compare. Read only, kept for half an hour."""
+    frm, to = request.query_params.get("from", ""), request.query_params.get("to", "")
+    try:
+        ok = (all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in (frm, to))
+              and dt.date.fromisoformat(frm) <= dt.date.fromisoformat(to))
+    except ValueError:
+        ok = False
+    if not ok:
+        return _json({"error": "Give from and to as YYYY-MM-DD, from no later than to."}, 400)
+    now = time.time()
+    for key in [k for k, (until, _) in _ad_spend.items() if until <= now]:
+        del _ad_spend[key]
+    if (frm, to) not in _ad_spend:
+        meta, books = await asyncio.gather(_meta_spend_side(frm, to), _pnl_spend_side(frm, to))
+        _ad_spend[(frm, to)] = (now + AD_SPEND_TTL, {"from": frm, "to": to, "meta": meta, "pnl": books})
+    return _json(_ad_spend[(frm, to)][1])
+
+
 # --- the Backend tab ------------------------------------------------------------------
 
 BACKEND_DAYS = {"7d": 7, "30d": 30, "90d": 90, "180d": 180, "365d": 365}
@@ -3737,6 +3854,9 @@ routes = [
     Route("/hub/api/creative-db/{ad_id}", _api(api_creative_db_save, post=True), methods=["POST"]),
     Route("/hub/api/ad-creatives", _api(api_ad_creatives), methods=["GET"]),
     Route("/hub/api/watchdog", _api(api_watchdog), methods=["GET"]),
+    Route("/hub/api/internal-watchdog", _api(api_internal_watchdog), methods=["GET"]),
+    Route("/hub/api/internal-watchdog", _api(api_internal_watchdog_report, post=True), methods=["POST"]),
+    Route("/hub/api/internal/ad-spend", _api(api_internal_ad_spend), methods=["GET"]),
     Route("/hub/api/agent", _api(api_agent, post=True), methods=["POST"]),
     Route("/hub/api/agent/status", _api(api_agent_status), methods=["GET"]),
     Route("/hub/api/watchdog/run", _api(api_watchdog_run, post=True), methods=["POST"]),
