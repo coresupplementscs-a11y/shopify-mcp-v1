@@ -468,14 +468,23 @@ def in_app_sessions_near(ip_block: str, since: float, until: float) -> list[dict
     ad and were seen between `since` and `until`, newest first."""
     if not ip_block:
         return []
-    # (Dec 23 2026) The block is compared here, not with LIKE on the stored text: a short
-    # IPv6 address doesn't start with its /64 written out.
+    # (Dec 23 2026) The address is narrowed in SQL, ahead of the limit: decided again days
+    # later, the window takes in every older session seen since, newest first. An IPv4 block
+    # is the start of the stored text. A short IPv6 address only shares its first group with
+    # the written-out /64, so that narrows it and the block is compared here.
+    ipv6 = ":" in ip_block
+    if ipv6:
+        first = ip_block.split(":")[0].lstrip("0")        # stored without leading zeros; "" = no first group
+        like, limit = f"{first or '%'}:%", 2000
+    else:
+        like, limit = ip_block.replace("%", "") + "%", 50
     with _lock:
         rows = _rows(_c().execute(
-            "SELECT * FROM sessions WHERE ad_seen_at IS NOT NULL AND last_seen>=? AND first_seen<=? "
-            "ORDER BY last_seen DESC LIMIT 500", (since, until)))
-    near = [r for r in rows if attribution.ip_block(r.get("ip")) == ip_block][:50]
-    return [r for r in near if attribution.in_app_browser(r.get("user_agent"))]
+            "SELECT * FROM sessions WHERE ip LIKE ? AND ad_seen_at IS NOT NULL AND last_seen>=? AND first_seen<=? "
+            f"ORDER BY last_seen DESC LIMIT {limit}", (like, since, until)))
+    if ipv6:
+        rows = [r for r in rows if attribution.ip_block(r.get("ip")) == ip_block][:50]
+    return [r for r in rows if attribution.in_app_browser(r.get("user_agent"))]
 
 
 def checkout_cart(client_id: str, *, before: Optional[float] = None, newest: bool = True) -> Optional[dict]:

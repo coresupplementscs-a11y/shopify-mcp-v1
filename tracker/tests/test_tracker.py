@@ -1542,3 +1542,26 @@ def test_a_checkout_handed_to_chrome_over_ipv6_keeps_its_ad(client, meta):
     asyncio.run(tracking.process_pending())
     rec = _rec(5590006)
     assert rec["ad_id"] == "120250979320440090" and rec["handoff"] is True
+
+
+# A hand-off decided again days later: hundreds of sessions that began before the window have been
+# seen since, and they must not push the real neighbour out of the search.
+@pytest.mark.parametrize("stored, asked, stranger", [
+    ("152.233.29.3", "152.233.29.1", "86.12.{}.{}"),
+    ("2001:0db8:0000:0000:0009:00ff:fe00:0002", "2001:db8::1", "2001:db8:1:{}::{}"),   # another text form of the /64
+    ("64:ff9b::2:3", "64:ff9b::1", "64:ff9b:1:{}::{}"),                                # "0064:" written out in full
+    ("::5", "::1", "0:0:0:1:{}::{}"),                                                  # no first group to search by
+])
+def test_a_neighbour_is_found_behind_hundreds_of_sessions_seen_since(stored, asked, stranger):
+    start = time.time() - 3 * 86400
+
+    def seen(cid, ip, first, last):
+        db.upsert_session(cid, ip=ip, user_agent=FB_ANDROID,
+                          arrival={"params": {"utm_source": "fb"}, "fbclid": "FAKEneighbour" + cid, "at": first})
+        db._c().execute("UPDATE sessions SET first_seen=?, last_seen=? WHERE client_id=?", (first, last, cid))
+
+    seen("neighbour", stored, start - 120, start - 60)
+    for i in range(600):
+        seen(f"stranger{i}", stranger.format(i // 250, i % 250 + 1), start - 3600, time.time())
+    rows = db.in_app_sessions_near(attribution.ip_block(asked), start - 900, start)
+    assert [r["client_id"] for r in rows] == ["neighbour"]
