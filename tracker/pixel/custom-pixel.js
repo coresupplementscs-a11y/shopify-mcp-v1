@@ -1,7 +1,12 @@
 // Meta tracker - Shopify custom pixel.
 // Paste into Shopify admin > Settings > Customer events > Add custom pixel.
-// Set ENDPOINT to your Railway tracker URL + /collect before saving.
-const ENDPOINT = "https://YOUR-TRACKER.up.railway.app/collect";
+// Set the second ENDPOINTS line to your Railway tracker URL + /collect before saving.
+// Dec 23 2026: first-party address first (IPv6 reaches it, fewer blockers); the Railway address is the fallback.
+const ENDPOINTS = [
+  "https://api.getcoresupps.com/e",
+  "https://tracker-production-c839.up.railway.app/collect",
+];
+const FIRST_TRY_MS = 4000;
 
 const NINETY_DAYS = 90 * 24 * 3600;
 
@@ -22,12 +27,24 @@ async function writeCookie(name, value, hostname) {
   } catch (e) { /* cookie writes can be blocked; the value is still sent this time */ }
 }
 
+// Dec 23 2026: one set of ids per page. On a new visitor page_viewed and product_viewed fire together;
+// each used to read an empty _fbp cookie and make up its own. Now they share one lookup per URL.
+let madeFbp = "";
+const idsByUrl = new Map();
+
+function metaIds(location) {
+  const url = (location && location.href) || "";
+  if (!idsByUrl.has(url)) idsByUrl.set(url, lookUpIds(location));
+  return idsByUrl.get(url);
+}
+
 // Meta's first-party browser id (_fbp) and click id (_fbc, built from ?fbclid=).
-async function metaIds(location) {
+async function lookUpIds(location) {
   const hostname = (location && location.hostname) || "";
   let fbp = await readCookie("_fbp");
   if (!fbp) {
-    fbp = `fb.1.${Date.now()}.${Math.floor(Math.random() * 1e10)}`;
+    madeFbp = madeFbp || `fb.1.${Date.now()}.${Math.floor(Math.random() * 1e10)}`;
+    fbp = madeFbp;
     await writeCookie("_fbp", fbp, hostname);
   }
   let fbc = await readCookie("_fbc");
@@ -111,10 +128,35 @@ function customData(name, data, custom) {
   }
 }
 
+// Dec 23 2026: the Railway address gets the same body once, only when the first address fails (network
+// error, blocked, a not-ok answer, or nothing after 4 seconds). Never more than two tries per event.
+async function send(body) {
+  const options = { method: "POST", keepalive: true, headers: { "Content-Type": "text/plain" }, body };
+  let controller;
+  try { controller = new AbortController(); } catch (e) {}
+  let timer;
+  const first = (async () => {
+    try {
+      const res = await fetch(ENDPOINTS[0],
+        Object.assign({}, options, { mode: "cors", signal: controller && controller.signal }));
+      return !(res && res.ok === false);
+    } catch (e) { return false; }
+  })();
+  const tooSlow = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      resolve(false);
+      try { controller.abort(); } catch (e) {}
+    }, FIRST_TRY_MS);
+  });
+  // The race settles once, so a late answer from the first address does nothing.
+  const sent = await Promise.race([first, tooSlow]);
+  clearTimeout(timer);
+  if (!sent) await fetch(ENDPOINTS[1], Object.assign({}, options, { mode: "no-cors" }));
+}
+
 async function track(event) {
   try {
-    const doc = (event.context && event.context.document) || {};
-    const location = doc.location;
+    const location = event.context && event.context.document && event.context.document.location;
     const { fbp, fbc } = await metaIds(location);
     const customer = (init.data && init.data.customer) || {};
     const data = event.data || {};
@@ -126,9 +168,6 @@ async function track(event) {
       id: event.id,
       ts: Date.parse(event.timestamp) || Date.now(),
       url: location && location.href,
-      // The page that sent the shopper (the tracker keeps its host only), so a
-      // landing page that drops the ad ids can be named.
-      ref: doc.referrer || undefined,
       cid: event.clientId || fbp,
       fbp,
       fbc,
@@ -137,13 +176,7 @@ async function track(event) {
       checkout: checkoutInfo(data.checkout),
       custom: customData(event.name, data, event.customData),
     };
-    await fetch(ENDPOINT, {
-      method: "POST",
-      mode: "no-cors",
-      keepalive: true,
-      headers: { "Content-Type": "text/plain" },
-      body: JSON.stringify(payload),
-    });
+    await send(JSON.stringify(payload));
   } catch (e) { /* never break the storefront */ }
 }
 

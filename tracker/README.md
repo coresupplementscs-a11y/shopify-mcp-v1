@@ -53,13 +53,13 @@ Check it's running by opening `https://<your-url>/report?key=<ADMIN_TOKEN>` (the
 
 ## Install the storefront pixel
 
-1. Open `pixel/custom-pixel.js` and replace `https://YOUR-TRACKER.up.railway.app` with your Railway URL, keeping the `/collect` at the end.
+1. Open `pixel/custom-pixel.js`. It already has this store's two addresses: it posts to `https://api.getcoresupps.com/e` first and falls back to the Railway URL ending in `/collect`. For another deployment, change both.
 2. In Shopify admin, go to **Settings → Customer events → Add custom pixel** and name it `Meta tracker`.
 3. Paste the whole file into the code box. Under the pixel's settings choose **Permission: Not required** (unless the store shows a consent banner) and **Data sale: Does not qualify as data sale**. Click **Save**, then **Connect**.
 
 There's no app install and no theme change. You can disconnect it with one click.
 
-The pixel also sends the page that referred the shopper (the tracker keeps its host only, like `fertilityinmen.netlify.app`), so the watchdog can name a landing page that drops the ad ids. A pixel pasted before Sep 27, 2026 doesn't send it: paste the file again to get it.
+The tracker accepts a `ref` field with the page that referred the shopper (it keeps the host only, like `fertilityinmen.netlify.app`), so the watchdog can name a landing page that drops the ad ids. The pixel live today does not send it.
 
 ## How a sale is credited
 
