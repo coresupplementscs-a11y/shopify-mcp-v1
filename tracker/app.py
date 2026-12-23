@@ -11,6 +11,7 @@ Meta tracker server.
   GET  /report             tracking health report        (ADMIN_TOKEN)
   POST /admin/resend/{id}  force-resend one order         (ADMIN_TOKEN)
   GET  /admin/backup       a snapshot of the database     (ADMIN_TOKEN, Bearer header only)
+  GET  /admin/net          a request's address headers    (ADMIN_TOKEN, Bearer header only)
   GET  /hub                the owner's dashboard          (ADMIN_TOKEN login; see hub.py)
   /mcp                     MCP server for Claude           (ADMIN_TOKEN)
 
@@ -124,14 +125,20 @@ def _ip(value: str) -> str:
 
 def _client_ip(request: Request) -> str:
     """The visitor's address. On a public event address Cloudflare names it in
-    CF-Connecting-IP; no other address believes that header. Otherwise it is what
-    our trusted proxy saw: proxies append to X-Forwarded-For, so the caller
-    controls the leftmost entries; take the one TRUSTED_PROXY_HOPS from the right
-    and insist it is an IP address."""
+    CF-Connecting-IP; no other address believes that header. Otherwise Railway's
+    edge names it in X-Real-IP. Without that it is what our trusted proxy saw:
+    proxies append to X-Forwarded-For, so the caller controls the leftmost
+    entries; take the one TRUSTED_PROXY_HOPS from the right and insist it is an
+    IP address."""
     if _on_public_host(request.scope):
         visitor = _ip(request.headers.get("cf-connecting-ip", "").strip())
         if visitor:
             return visitor
+    # (Dec 23 2026) The last X-Forwarded-For hop is now Railway's own proxy, shared by
+    # thousands of visitors; its edge names the visitor in X-Real-IP.
+    visitor = _ip(request.headers.get("x-real-ip", "").strip())
+    if visitor:
+        return visitor
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     if hops:
         cand = hops[-config.TRUSTED_PROXY_HOPS] if len(hops) >= config.TRUSTED_PROXY_HOPS else hops[0]
@@ -368,6 +375,22 @@ async def backup(request: Request) -> Response:
                         headers={"Cache-Control": "no-store"}, background=BackgroundTask(os.remove, path))
 
 
+async def net(request: Request) -> Response:
+    """(Dec 23 2026) What this request's address headers say, to check the visitor's IP on the live server."""
+    if not _bearer_only(request.headers):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    headers = request.headers
+    return JSONResponse({
+        "picked": _client_ip(request),
+        "x_real_ip": headers.get("x-real-ip", ""),
+        "x_forwarded_for": [h.strip() for h in headers.get("x-forwarded-for", "").split(",") if h.strip()],
+        "cf_connecting_ip": headers.get("cf-connecting-ip", ""),
+        "peer": request.client.host if request.client else "",
+        "host": headers.get("host", ""),
+        "railway_edge": headers.get("x-railway-edge", ""),
+    }, headers={"Cache-Control": "no-store"})
+
+
 # --- MCP tools ----------------------------------------------------------------
 
 mcp = FastMCP("meta_tracker", host="0.0.0.0", stateless_http=True, json_response=True)
@@ -518,6 +541,7 @@ def create_app() -> Starlette:
             Route("/report", report),
             Route("/admin/resend/{order_id}", resend, methods=["POST"]),
             Route("/admin/backup", backup, methods=["GET"]),
+            Route("/admin/net", net, methods=["GET"]),
             Route("/api/agents/report", agents.report, methods=["POST"]),
             *hub.routes,
             Mount("/", app=RequireAdmin(mcp_app)),

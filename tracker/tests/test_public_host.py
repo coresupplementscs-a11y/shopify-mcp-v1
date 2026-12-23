@@ -17,7 +17,7 @@ UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) FBAN/FBIOS"
 
 PRIVATE_PATHS = [
     "/", "/hub", "/hub/", "/hub/login", "/hub/logout", "/hub/api/overview", "/hub/api/pnl",
-    "/hub/api/database/export", "/hub/api/resend/1", "/report", "/admin/backup", "/admin/resend/1",
+    "/hub/api/database/export", "/hub/api/resend/1", "/report", "/admin/backup", "/admin/resend/1", "/admin/net",
     "/api/agents/report", "/webhooks/shopify", "/evoria/collect", "/evoria/webhooks", "/mcp", "/mcp/",
     "/nothing-here", "/favicon.ico", "/robots.txt", "/collect/", "/health/", "/COLLECT", "//hub",
 ]
@@ -218,3 +218,67 @@ def test_other_hosts_ignore_cloudflares_header(client, meta, host):
                                 "fe80::1%eth0"])
 def test_a_missing_or_malformed_header_changes_nothing(client, meta, cf):
     assert lp_address(client, meta, PUBLIC, cf) == PROXY_SAW
+
+
+# --- (Dec 23 2026) Railway's edge names the visitor in X-Real-IP ----------------
+
+EDGE_HOP = "152.233.10.20"                      # the hop Railway appends now: its own shared proxy
+
+
+def net(client, host=RAILWAY, token=None, **headers):
+    auth = {"authorization": f"Bearer {token or config.ADMIN_TOKEN}"}
+    return client.get("/admin/net", headers={"host": host, **auth, **headers})
+
+
+@pytest.mark.parametrize("host", [RAILWAY, PUBLIC])
+def test_railways_x_real_ip_wins_over_x_forwarded_for(client, meta, host):
+    event_id = f"PageView_ip{time.time_ns()}"
+    headers = {"x-real-ip": " 86.12.40.1 ", "x-forwarded-for": f"6.6.6.6, {EDGE_HOP}"}
+    assert send_lp(client, "/l", host, event_id, **headers).status_code == 204
+    run_pending(client)
+    assert [e["user_data"]["client_ip_address"] for e in meta.events if e["event_id"] == event_id] == ["86.12.40.1"]
+
+
+@pytest.mark.parametrize("bad", ["abc", "", "1.2.3.4%eth0", "86.12.40.999", "86.12.40.1, 9.9.9.9", "86.12.40.1:443"])
+def test_an_invalid_x_real_ip_falls_back_to_x_forwarded_for(client, bad):
+    r = net(client, **{"x-real-ip": bad, "x-forwarded-for": f"6.6.6.6, {EDGE_HOP}"})
+    assert r.json()["picked"] == EDGE_HOP
+
+
+def test_cloudflares_header_still_beats_x_real_ip_on_the_public_host(client, meta):
+    headers = {"cf-connecting-ip": "86.12.40.1", "x-real-ip": PROXY_SAW}     # there Railway sees Cloudflare
+    event_id = f"PageView_ip{time.time_ns()}"
+    assert send_lp(client, "/l", PUBLIC, event_id, **headers).status_code == 204
+    run_pending(client)
+    assert [e["user_data"]["client_ip_address"] for e in meta.events if e["event_id"] == event_id] == ["86.12.40.1"]
+
+
+def test_an_ipv6_x_real_ip_is_returned_normalised(client):
+    r = net(client, **{"x-real-ip": "2A02:8440:1234:0000:0000:0000:0000:0005", "x-forwarded-for": EDGE_HOP})
+    assert r.json()["picked"] == "2a02:8440:1234::5"
+
+
+# --- (Dec 23 2026) the admin-only address check -----------------------------------
+
+def test_admin_net_needs_the_bearer_token(client):
+    for r in (client.get("/admin/net"),
+              client.get(f"/admin/net?key={config.ADMIN_TOKEN}"),
+              client.get("/admin/net", headers={"cookie": f"{hub.COOKIE}={hub._session_value()}"}),
+              net(client, token="nope")):
+        assert r.status_code == 401 and r.json() == {"error": "unauthorized"}
+
+
+def test_admin_net_shows_what_the_server_saw(client):
+    r = net(client, **{"x-real-ip": "86.12.40.1", "x-forwarded-for": f" 6.6.6.6 , {EDGE_HOP},",
+                       "cf-connecting-ip": "203.0.113.9", "x-railway-edge": "railway/europe-west4"})
+    assert r.status_code == 200
+    assert r.json() == {"picked": "86.12.40.1", "x_real_ip": "86.12.40.1", "x_forwarded_for": ["6.6.6.6", EDGE_HOP],
+                        "cf_connecting_ip": "203.0.113.9", "peer": "testclient", "host": RAILWAY,
+                        "railway_edge": "railway/europe-west4"}
+    empty = net(client).json()
+    assert [empty[k] for k in ("picked", "x_real_ip", "x_forwarded_for", "cf_connecting_ip", "railway_edge")
+            ] == ["", "", [], "", ""]
+
+
+def test_admin_net_is_not_there_on_the_public_host(client):
+    assert_bare_404(net(client, host=PUBLIC))
