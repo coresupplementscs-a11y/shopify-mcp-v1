@@ -1398,3 +1398,147 @@ def test_a_late_tag_never_turns_an_order_sent_somewhere_into_a_renewal(client, m
     assert asyncio.run(tracking.process_pending()) == {"sent": 1}
     # The backup gets the same Purchase; no dataset gets the order twice as two different events.
     assert meta.names_for(MAIN) == meta.names_for(backup) == ["InitiateCheckout", "Purchase"]
+
+
+# --- (Dec 23 2026) a body delivered twice is processed once ---------------------
+
+@pytest.fixture
+def ingested(monkeypatch):
+    """The (name, id) of every event the tracker took in."""
+    taken, real = [], tracking.ingest_pixel_event
+
+    def spy(payload, *args):
+        event = real(payload, *args)
+        taken.append((payload.get("name"), payload.get("id")))
+        return event
+
+    monkeypatch.setattr(tracking, "ingest_pixel_event", spy)
+    return taken
+
+
+def test_the_same_event_delivered_twice_is_processed_once(client, meta, ingested, monkeypatch):
+    assert pixel(client, name="page_viewed", id="same").status_code == 204
+    run_pending(client)
+    released = []
+    monkeypatch.setattr(tracking, "release_held", lambda cid: released.append(cid))
+    r = pixel(client, name="page_viewed", id="same")
+    assert r.status_code == 204 and r.headers["access-control-allow-origin"] == "*"
+    assert ingested == [("page_viewed", "same")] and not client.pending and not released
+    assert [e["event_name"] for e in meta.events] == ["PageView"]
+
+
+def test_the_second_delivery_of_a_checkout_releases_nothing(client, meta, ingested, monkeypatch):
+    released = []
+
+    async def release(cid):
+        released.append(cid)
+
+    monkeypatch.setattr(tracking, "release_held", release)
+    for _ in range(2):
+        assert pixel(client, name="checkout_started", id="twice", custom=CART,
+                     checkout={"token": "chk_twice"}).status_code == 204
+    run_pending(client)
+    assert released == ["shopify-client-1"] and ingested == [("checkout_started", "twice")]
+
+
+def test_the_same_id_under_another_name_is_another_event(client, ingested):
+    for name in ("page_viewed", "product_viewed"):
+        assert pixel(client, name=name, id="shared").status_code == 204
+    assert ingested == [("page_viewed", "shared"), ("product_viewed", "shared")]
+
+
+def test_a_delivery_that_was_refused_can_be_retried(client, ingested):
+    assert pixel(client, name="page_viewed", id="retry", cid="", fbp="").status_code == 400
+    assert pixel(client, name="page_viewed", id="retry").status_code == 204
+    assert ingested == [("page_viewed", "retry")]
+
+
+def test_a_delivery_that_broke_the_server_can_be_retried(client, monkeypatch):
+    with monkeypatch.context() as broken:
+        def fail(*args):
+            raise RuntimeError("database is locked")
+        broken.setattr(tracking, "ingest_pixel_event", fail)
+        with pytest.raises(RuntimeError):
+            pixel(client, name="page_viewed", id="broke")
+    assert not app_module._delivered
+    assert pixel(client, name="page_viewed", id="broke").status_code == 204
+    assert ("page_viewed", "broke") in app_module._delivered
+
+
+# A page view without an id is refused by ingest, a number is taken as its text: both as before.
+@pytest.mark.parametrize("event_id, status", [(None, 400), ("", 400), (7, 204)])
+def test_events_without_a_text_id_are_never_deduplicated(client, monkeypatch, event_id, status):
+    calls, real = [], tracking.ingest_pixel_event
+    monkeypatch.setattr(tracking, "ingest_pixel_event", lambda *args: calls.append(1) or real(*args))
+    for _ in range(2):
+        assert pixel(client, name="page_viewed", id=event_id).status_code == status
+    assert len(calls) == 2 and not app_module._delivered
+
+
+def test_a_refused_request_marks_nothing(client, ingested, monkeypatch):
+    with monkeypatch.context() as full:
+        full.setattr(app_module, "RATE_LIMIT_PER_MIN", 0)
+        assert pixel(client, name="page_viewed", id="busy").status_code == 429
+    assert pixel(client, name="page_viewed", id="busy", pad="x" * 20000).status_code == 413
+    assert not app_module._delivered
+    assert pixel(client, name="page_viewed", id="busy").status_code == 204
+    assert ingested == [("page_viewed", "busy")]
+
+
+def test_the_same_event_is_taken_again_after_ten_minutes(client, ingested, monkeypatch):
+    start = time.time()
+    for later in (0, 599, 601):
+        monkeypatch.setattr(app_module.time, "time", lambda: start + later)
+        assert pixel(client, name="page_viewed", id="later").status_code == 204
+    assert ingested == [("page_viewed", "later")] * 2
+
+
+# --- (Dec 23 2026) IPv6 network blocks compare as networks ----------------------
+
+@pytest.mark.parametrize("ip, block", [
+    ("2607:fb90:be13:0a1b:0000:0000:0000:0001", "2607:fb90:be13:0a1b:"),
+    ("2607:FB90:BE13:A1B:9c3:ff:fe00:2", "2607:fb90:be13:0a1b:"),
+    ("2607:fb90:be13:a1b::1", "2607:fb90:be13:0a1b:"),
+    ("2001:db8::1", "2001:0db8:0000:0000:"),
+    ("2a02:8440::5:0:0:1", "2a02:8440:0000:0000:"),
+    ("::1", "0000:0000:0000:0000:"),
+    ("::ffff:1.2.3.4", "1.2.3."),
+    ("::ffff:102:304", "1.2.3."),
+    ("152.233.29.3", "152.233.29."),
+    (" 152.233.29.3 ", "152.233.29."),
+    ("2001:db8:::1", ""),
+    ("1:2:3:4:5", ""),
+    ("not:an:address:at:all", ""),
+    ("unknown", ""),
+    ("", ""),
+    (None, ""),
+])
+def test_ip_block(ip, block):
+    assert attribution.ip_block(ip) == block
+
+
+def test_neighbours_on_one_ipv6_block_are_found_however_their_address_is_written():
+    now = time.time()
+    for cid, ip in (("short", "2001:db8::1"), ("long", "2001:0db8:0000:0000:0009:00ff:fe00:0002"),
+                    ("next-door", "2001:db8:0:1::1"), ("v4", "152.233.29.3")):
+        db.upsert_session(cid, ip=ip, user_agent=FB_ANDROID,
+                          arrival={"params": {"utm_source": "fb"}, "fbclid": "FAKEneighbour" + cid, "at": now})
+
+    def near(ip):
+        rows = db.in_app_sessions_near(attribution.ip_block(ip), now - 900, now + 60)
+        return sorted(r["client_id"] for r in rows)
+
+    assert near("2001:db8::abcd") == ["long", "short"]
+    assert near("2001:db8:0:1:2:3:4:5") == ["next-door"]
+    assert near("152.233.29.200") == ["v4"]
+    assert near("2001:db8:0:2::1") == [] and near("unknown") == []
+
+
+def test_a_checkout_handed_to_chrome_over_ipv6_keeps_its_ad(client, meta):
+    _in_app(client, "in-app6", FB_ANDROID, "2607:fb90:be13:a1b::1")
+    _chrome(client, "chrome6", "2607:fb90:be13:a1b:9c3:ff:fe00:2", "chk_chrome6")
+    signed_webhook(client, order(id=5590006, checkout_token="chk_chrome6", created_at=iso(5), processed_at=iso(5),
+                                 landing_site=None))
+    asyncio.run(tracking.process_pending())
+    rec = _rec(5590006)
+    assert rec["ad_id"] == "120250979320440090" and rec["handoff"] is True

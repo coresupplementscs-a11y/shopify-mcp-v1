@@ -22,6 +22,7 @@ take the credit. A sale with no Meta click gets a channel instead.
 """
 import datetime as dt
 import hashlib
+import ipaddress
 import json
 import math
 import re
@@ -924,10 +925,15 @@ def ip_block(ip: Any) -> str:
     ip = str(ip or "").strip()
     if ip.count(".") == 3 and ":" not in ip:
         return ip.rsplit(".", 1)[0] + "."
-    if ":" in ip:
-        parts = ip.split("::")[0].split(":")
-        return ":".join(parts[:4]) + ":" if len(parts) >= 4 else ""
-    return ""
+    # (Dec 23 2026) The /64 is read from the address written out in full: the short form
+    # ("2001:db8::1") hides zero groups. An IPv4 address written as IPv6 is its IPv4 one.
+    try:
+        address = ipaddress.IPv6Address(ip)
+    except ValueError:
+        return ""
+    if address.ipv4_mapped:
+        return ip_block(str(address.ipv4_mapped))
+    return ":".join(address.exploded.split(":")[:4]) + ":"
 
 
 def referrer_host(url: Any) -> str:

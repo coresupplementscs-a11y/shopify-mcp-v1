@@ -189,6 +189,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" -o tracker.db https://<your-url>/ad
 | `GET /report` | `ADMIN_TOKEN` | health report JSON |
 | `POST /admin/resend/{order_id}` | `ADMIN_TOKEN` | re-send one order |
 | `GET /admin/backup` | `ADMIN_TOKEN` (Bearer header only) | a consistent snapshot of the database |
+| `GET /admin/net` | `ADMIN_TOKEN` (Bearer header only) | a request's address headers, to check the visitor's IP (Dec 23 2026) |
 | `/mcp` | `ADMIN_TOKEN` | MCP tools for Claude |
 | `GET /hub/api/pnl` | hub login | the P&L app's numbers for a range |
 | `GET /hub/api/proposals` | hub login | the watchdog's suggestions |

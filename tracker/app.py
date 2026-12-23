@@ -161,6 +161,26 @@ def _rate_limited(ip: str) -> bool:
     return window[1] > RATE_LIMIT_PER_MIN
 
 
+REDELIVERY_SECONDS = 600
+_delivered: dict[tuple[str, str], float] = {}
+
+
+def _first_delivery(key: tuple[str, str]) -> bool:
+    """(Dec 23 2026) False when this pixel event (name, id) was accepted in the last
+    REDELIVERY_SECONDS: a slow first post and the pixel's fallback both arrived.
+    A new one is remembered at once, before anything is done with it."""
+    now = time.time()
+    seen = _delivered.get(key)
+    if seen is not None and now - seen < REDELIVERY_SECONDS:
+        return False
+    _delivered[key] = now
+    if len(_delivered) > 50_000:
+        for k, at in list(_delivered.items()):
+            if now - at >= REDELIVERY_SECONDS:
+                del _delivered[k]
+    return True
+
+
 class BodyTooLarge(Exception):
     pass
 
@@ -196,12 +216,21 @@ async def collect(request: Request) -> Response:
         body = await _read_body(request, MAX_COLLECT_BYTES)
     except BodyTooLarge:
         return Response(status_code=413, headers=CORS)
+    key = None
     try:
         payload = json.loads(body)
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object")
+        name, event_id = payload.get("name"), payload.get("id")
+        if isinstance(name, str) and name and isinstance(event_id, str) and event_id:
+            if not _first_delivery((name, event_id)):
+                return Response(status_code=204, headers=CORS)      # the same body delivered twice
+            key = (name, event_id)
         event = tracking.ingest_pixel_event(payload, ip, request.headers.get("user-agent", ""))
-    except (ValueError, TypeError, AttributeError) as e:
+    except Exception as e:
+        _delivered.pop(key, None)                                   # not taken: a retry is processed
+        if not isinstance(e, (ValueError, TypeError, AttributeError)):
+            raise
         return JSONResponse({"error": str(e)[:200]}, status_code=400, headers=CORS)
     cid = tracking.pixel_client_id(payload)
     ua = request.headers.get("user-agent", "")

@@ -124,8 +124,10 @@ ALLOW_EPHEMERAL_DATA = _env("ALLOW_EPHEMERAL_DATA", "false").lower() == "true"
 LOG_LEVEL        = _env("LOG_LEVEL", "INFO").upper()
 if LOG_LEVEL not in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}:
     LOG_LEVEL = "INFO"
-# X-Forwarded-For hops appended by proxies we trust (Railway's edge = 1). Leave it at 1 with Cloudflare
-# on a PUBLIC_EVENT_HOSTS address: the visitor comes from CF-Connecting-IP there, and 2 would let anyone
+# X-Forwarded-For hops appended by proxies we trust. (Dec 23 2026) Railway's edge adds two now (the
+# visitor, then Railway's own proxy) and names the visitor in X-Real-IP, which app._client_ip reads
+# first: this count only matters when X-Real-IP is missing. Leave it at 1 with Cloudflare on a
+# PUBLIC_EVENT_HOSTS address: the visitor comes from CF-Connecting-IP there, and 2 would let anyone
 # calling the Railway address name their own IP.
 TRUSTED_PROXY_HOPS = max(1, _int("TRUSTED_PROXY_HOPS", 1))
 
