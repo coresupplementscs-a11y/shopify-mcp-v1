@@ -45,3 +45,10 @@ def no_earlier_deliveries():
     """(Dec 23 2026) Tests post the same event ids again and again; each starts with none seen."""
     import app
     app._delivered.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_earlier_picks():
+    """(Dec 23 2026) Test requests carry no X-Real-IP; one test's must not turn another's watchdog red."""
+    import ipstats
+    ipstats.clear()

@@ -19,6 +19,7 @@ from typing import Any, Optional
 import attribution
 import config
 import db
+import ipstats
 import meta_ads
 import meta_capi
 import pnl
@@ -221,6 +222,68 @@ async def _pnl_revenue_check(now: float) -> dict:
     parts.append({"sent": "asked the P&L to re-read Shopify", "recent": "the P&L was asked to re-read Shopify within the hour",
                   "failed": "couldn't reach the P&L to ask it to re-read Shopify"}[asked])
     return _c("pnl_revenue", name, "fail", "; ".join(parts) + ".")
+
+
+# "Visitors' own addresses". Until Dec 23 2026 Meta was given Railway's proxy as every visitor's IP, and
+# nothing caught it: every check only asked whether an address was there.
+# cdc355a's commit time plus 10 minutes for the deploy: sessions seen before it hold the proxy address.
+ADDRESS_FIX_AT = 1798032683 + 600
+ADDRESS_WINDOW_SECONDS = 48 * 3600     # how far back visitors are compared per address
+ADDRESS_MIN_REQUESTS = 30              # fewer recorded requests than this give no verdict
+ADDRESS_FALLBACK_WARN = 0.10           # share of requests where the host named nobody: a warning above this...
+ADDRESS_FALLBACK_FAIL = 0.50           # ...and a failure above this
+ADDRESS_BUSIEST_DROPPED = 3            # busiest addresses left out: a bot, or this office's own test browsing
+ADDRESS_MIN_VISITORS = 150             # fewer visitors than this give no verdict
+ADDRESS_RATIO_WARN = 2.5               # visitors per address: a warning from here (healthy is 1.0 to 1.5)...
+ADDRESS_RATIO_FAIL = 4.0               # ...and a failure from here (with the bug, real days read 2.4 to 7)
+
+
+def _visitor_ips_check(now: float) -> dict:
+    """Is each visitor's own address reaching the tracker? Two signals, the worse one wins: how the
+    address was picked on recent event requests (ipstats), and how many visitors share an address."""
+    name = "Visitors' own addresses"
+    picks = ipstats.recent()
+    m, x = len(picks), picks.count(ipstats.FALLBACK)
+    host = "ok"
+    if m >= ADDRESS_MIN_REQUESTS:
+        host = "fail" if x / m > ADDRESS_FALLBACK_FAIL else "warn" if x / m > ADDRESS_FALLBACK_WARN else "ok"
+
+    rows = db.sessions_per_ip(max(now - ADDRESS_WINDOW_SECONDS, ADDRESS_FIX_AT))[ADDRESS_BUSIEST_DROPPED:]
+    n, d = sum(count for _, count in rows), len(rows)
+    shared = "ok"
+    if n >= ADDRESS_MIN_VISITORS:
+        shared = "fail" if n / d >= ADDRESS_RATIO_FAIL else "warn" if n / d >= ADDRESS_RATIO_WARN else "ok"
+
+    status = max(host, shared, key=lambda s: RANK[s])
+    problems = []
+    if host != "ok":
+        problems.append(f"On {x} of the last {m} requests the host did not name the visitor, so the tracker fell back "
+                        "to the forwarded list, which can be the host's own proxy.")
+    if shared != "ok":
+        problems.append(f"{n} visitors in 48 h share only {d} addresses.")
+    if status == "fail":
+        meaning = ("Meta is probably getting the host's proxy address instead of each visitor's own, as it did until "
+                   "Dec 23 2026." if shared == "fail" else
+                   "Meta may be getting a shared address instead of each visitor's own.")
+        return _c("visitor_ips", name, status,
+                  " ".join([*problems, meaning, "Open /admin/net to see what the tracker picks."]))
+    if status == "warn":
+        return _c("visitor_ips", name, status, " ".join([
+            *problems, "It is worth a look: Meta may be getting a shared address instead of each visitor's own.",
+            "Open /admin/net to see what the tracker picks."]))
+
+    if not m:
+        named = ""
+    elif x:
+        named = f"the host named the visitor on {m - x} of the last {m} requests."
+    else:
+        named = f"the host named the visitor on all of the last {m} requests."
+    if n >= ADDRESS_MIN_VISITORS:
+        detail = f"{n} visitors in 48 h came from {d} different addresses" + (f", and {named}" if named else ".")
+    else:
+        detail = f"Too few visitors in 48 h to compare addresses yet ({n})." + (
+            f" T{named[1:]}" if named else "")
+    return _c("visitor_ips", name, status, detail)
 
 
 def _delivery_check(pixel: dict, now: float) -> dict:
@@ -644,6 +707,8 @@ async def run_checks() -> list[dict]:
         age = now - last
         status = "ok" if age <= 2 * 3600 else "warn" if age <= 6 * 3600 else "fail"
         checks.append(_c("pixel", "Storefront pixel", status, f"Last shopper activity {ago(last)}."))
+
+    checks.append(_visitor_ips_check(now))
 
     last_poll = float(db.kv_get("last_poll_ok") or 0)
     checks.append(_c("shopify", "Shopify connection", "ok" if now - last_poll <= 900 else "fail",

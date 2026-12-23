@@ -34,6 +34,8 @@ Shopify's `landing_site` is the buyer's FIRST landing page (kept ~2 weeks), not 
 ## The storefront pixel (Dec 23, 2026)
 `pixel/custom-pixel.js` is now the exact code live in Shopify (custom pixel "Meta tracker"). It posts to `https://api.getcoresupps.com/e` first and falls back to the Railway address + `/e`. It makes one `_fbp` per page. The tracker accepts a `ref` (referring page) field, but the live pixel does not send it, by choice for now. `node test-pixel.mjs` in `tracker/pixel/` tests the pixel offline against the code it replaced (`custom-pixel.before-20261223.js`). In the request log, `/collect` on the Railway host from a storefront browser means an old cached copy of the pixel, `/e` on the Railway host means the new pixel fell back, and `/e` on `api.getcoresupps.com` is the normal path.
 
+The visitor's IP (Dec 23, 2026): until `cdc355a` Meta got Railway's proxy address for almost every visitor. The watchdog's "Visitors' own addresses" check (`visitor_ips`) now watches for that; `GET /admin/net` shows what the tracker picks.
+
 ## What has NOT been verified
 The batch 4B hub page (black and white redesign, the P&L section, new section order) was checked with mock data in headless Edge at 1280px and 375px, and its copied P&L code was run against the P&L page's own code on saved live payloads for all six ranges (identical numbers). It has not been opened against the live APIs yet.
 

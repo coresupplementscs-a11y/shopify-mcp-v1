@@ -50,6 +50,7 @@ import db
 import evoria
 import agents
 import hub
+import ipstats
 import landing
 import meta_capi
 import shopify
@@ -123,28 +124,40 @@ def _ip(value: str) -> str:
         return ""
 
 
-def _client_ip(request: Request) -> str:
-    """The visitor's address. On a public event address Cloudflare names it in
-    CF-Connecting-IP; no other address believes that header. Otherwise Railway's
-    edge names it in X-Real-IP. Without that it is what our trusted proxy saw:
-    proxies append to X-Forwarded-For, so the caller controls the leftmost
-    entries; take the one TRUSTED_PROXY_HOPS from the right and insist it is an
-    IP address."""
+def _pick_ip(request: Request) -> tuple[str, str]:
+    """(The visitor's address, which header or list named it: an ipstats kind).
+    On a public event address Cloudflare names it in CF-Connecting-IP; no other
+    address believes that header. Otherwise Railway's edge names it in X-Real-IP.
+    Without that it is what our trusted proxy saw: proxies append to
+    X-Forwarded-For, so the caller controls the leftmost entries; take the one
+    TRUSTED_PROXY_HOPS from the right and insist it is an IP address."""
     if _on_public_host(request.scope):
         visitor = _ip(request.headers.get("cf-connecting-ip", "").strip())
         if visitor:
-            return visitor
+            return visitor, ipstats.CLOUDFLARE
     # (Dec 23 2026) The last X-Forwarded-For hop is now Railway's own proxy, shared by
     # thousands of visitors; its edge names the visitor in X-Real-IP.
     visitor = _ip(request.headers.get("x-real-ip", "").strip())
     if visitor:
-        return visitor
+        return visitor, ipstats.RAILWAY
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     if hops:
         cand = hops[-config.TRUSTED_PROXY_HOPS] if len(hops) >= config.TRUSTED_PROXY_HOPS else hops[0]
     else:
         cand = request.client.host if request.client else ""
-    return _ip(cand)
+    return _ip(cand), ipstats.FALLBACK
+
+
+def _client_ip(request: Request) -> str:
+    """The visitor's address (see _pick_ip)."""
+    return _pick_ip(request)[0]
+
+
+def _event_ip(request: Request) -> str:
+    """_client_ip for the event routes, noting how the address was picked for the watchdog."""
+    ip, kind = _pick_ip(request)
+    ipstats.note(kind)
+    return ip
 
 
 _hits: dict[str, list[float]] = {}
@@ -209,7 +222,7 @@ async def health(request: Request) -> Response:
 async def collect(request: Request) -> Response:
     if request.method == "OPTIONS":
         return Response(status_code=204, headers=CORS)
-    ip = _client_ip(request)
+    ip = _event_ip(request)
     if _rate_limited(ip or "unknown"):
         return Response(status_code=429, headers=CORS)
     try:
@@ -248,7 +261,7 @@ async def quiz(request: Request) -> Response:
     cors = _page_cors(request)
     if request.method == "OPTIONS":
         return Response(status_code=204, headers=cors)
-    ip = _client_ip(request)
+    ip = _event_ip(request)
     if _rate_limited(ip or "unknown"):
         return Response(status_code=429, headers=cors)
     try:
@@ -271,7 +284,7 @@ async def lp(request: Request) -> Response:
     cors = _page_cors(request)
     if request.method == "OPTIONS":
         return Response(status_code=204, headers=cors)
-    ip = _client_ip(request)
+    ip = _event_ip(request)
     if _rate_limited(ip or "unknown"):
         return Response(status_code=429, headers=cors)
     try:

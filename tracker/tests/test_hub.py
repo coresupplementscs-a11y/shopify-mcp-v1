@@ -928,7 +928,7 @@ def test_dataset_quality_reads_the_score_and_key_coverage(graph):
 TRACKER_URL = "https://tracker.example"
 GOOD_KEYS = {"em": ["h"], "ph": ["h"], "client_ip_address": "203.0.113.9", "client_user_agent": "UA",
              "fbc": "fb.1.1.C", "fbp": "fb.1.1.P"}
-HEALTHY_CHECKS = ("storage", "settings", "pixel", "shopify", "webhook", "orders", "pnl_revenue", f"pixel:{MAIN}",
+HEALTHY_CHECKS = ("storage", "settings", "pixel", "visitor_ips", "shopify", "webhook", "orders", "pnl_revenue", f"pixel:{MAIN}",
                   "renewals", "details", f"emq:{MAIN}", "stripped", "click_ids", "link_tags", "ad_links", "unnamed_sales", "journey",
                   "first_visit", "ads", "meta_vs_store", "landing_pages")
 
@@ -1105,6 +1105,13 @@ def wd(monkeypatch, graph):
 
 def run_checks():
     return {c["id"]: c for c in asyncio.run(watchdog.run_checks())}
+
+
+def test_watchdog_lists_the_visitor_address_check_right_after_the_pixel(wd):
+    checks = asyncio.run(watchdog.run_checks())
+    ids = [c["id"] for c in checks]
+    assert ids[ids.index("pixel") + 1] == "visitor_ips"
+    assert checks[ids.index("visitor_ips")]["name"] == "Visitors' own addresses"
 
 
 def test_watchdog_healthy_state_is_all_ok(wd):

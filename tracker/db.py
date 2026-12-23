@@ -598,6 +598,15 @@ def find_sessions_by_ip(ip: str, since: float) -> list[dict]:
             "SELECT * FROM sessions WHERE ip=? AND last_seen>=? ORDER BY last_seen DESC LIMIT 20", (ip, since)))
 
 
+def sessions_per_ip(since: float) -> list[tuple[str, int]]:
+    """(Address, browsers seen from it since `since`) for every address on record, busiest first."""
+    with _lock:
+        rows = _c().execute(
+            "SELECT ip, COUNT(*) AS n FROM sessions WHERE last_seen>=? AND ip IS NOT NULL AND ip<>'' "
+            "GROUP BY ip ORDER BY n DESC", (since,)).fetchall()
+    return [(r["ip"], int(r["n"])) for r in rows]
+
+
 def find_sessions_by_email(email: str, since: float) -> list[dict]:
     """All recent sessions claiming this email, newest first. The caller must
     corroborate one with data the pixel cannot forge before trusting it."""
