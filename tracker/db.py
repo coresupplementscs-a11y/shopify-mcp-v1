@@ -418,8 +418,12 @@ def upsert_session(client_id: str, *, ad_visit: Optional[dict] = None, arrival: 
                     at = first                                   # the same click again: a reload
                 if first is None or attribution.fbc_fbclid(cur.get("fbc")) != fbclid:
                     cur["fbc"] = attribution.make_fbc(fbclid, at)
-            elif same_link and cur.get("ad_seen_at") and at - float(cur["ad_seen_at"]) < attribution.REPEAT_SECONDS:
-                at = float(cur["ad_seen_at"])                    # the next page of the same visit
+            elif cur.get("ad_seen_at") and at - float(cur["ad_seen_at"]) < attribution.REPEAT_SECONDS:
+                # The next page of the same visit. Shopify's checkout pages carry the ad's tags but not its click
+                # id: they are no new arrival, and the visit keeps its click and landing page (#c5393).
+                kept = {} if same_link else attribution.same_visit(cur.get("ad_params"), params)
+                if same_link or kept:
+                    params, at = kept or params, float(cur["ad_seen_at"])
         if arrival:
             cur["ad_params"], cur["ad_seen_at"] = json.dumps(params), at
             ad_visit = attribution.ad_visit(params, at, fbclid) or ad_visit

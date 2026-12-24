@@ -2601,3 +2601,63 @@ def test_the_email_repair_endpoint_runs_the_repair_and_returns_the_report(client
     assert line["order"] == "#c4993" and line["old_source"] == "best_guess" and line["new_channel"] == "Email or SMS"
     assert line["flow"] == "X9trB3" and line["email"] == "CA-E3-FT Mystery offer"
     assert client.post("/hub/api/email-repair/run", headers=POST).json()["repaired"] == 0
+
+
+# --- #c5393: the checkout page carries the ad's tags but not its click id --------------------
+
+def _c5393_urls():
+    tags = (f"utm_source=facebook&utm_medium=paid&utm_campaign=Untamed+Hunter&utm_term=B2&utm_content=85"
+            f"&campaign_id={SPERM}&adset_id=S2&ad_id={AD5}&utm_id={SPERM}")
+    return (f"https://getcoresupps.com/products/untamed-hunter?{tags}&fbclid=FAKEcheckoutclick1&lp=uh-sales-page",
+            f"https://getcoresupps.com/checkouts/cn/x/en-gb/processing?completed=true&{tags}")
+
+
+def test_c5393_the_checkout_page_never_hides_the_ad_click_of_the_same_visit(client, clock):
+    page, checkout = _c5393_urls()
+    collect(client, name="page_viewed", url=page)
+    before = db.get_session("browser-1")
+    clock[0] += 230
+    collect(client, name="page_viewed", url=checkout)
+    s = db.get_session("browser-1")
+    assert (s["ad_seen_at"], s["fbc"], s["ad_history"]) == (before["ad_seen_at"], before["fbc"], before["ad_history"])
+    params = json.loads(s["ad_params"])
+    assert (params["fbclid"], params["lp"], params["ad_id"]) == ("1", "uh-sales-page", AD5)
+    d = decide(order(5393, clock[0] + 5), s)
+    rec = d["attribution"]
+    assert (rec["ad_id"], rec["click"], rec["lp"], rec["click_at"]) == (AD5, True, "uh-sales-page", before["ad_seen_at"])
+    assert d["fbc"] == before["fbc"]
+
+
+def test_another_ads_link_without_a_click_id_is_still_a_new_arrival(client, clock):
+    page, checkout = _c5393_urls()
+    collect(client, name="page_viewed", url=page)
+    clock[0] += 230
+    collect(client, name="page_viewed", url=checkout.replace(f"ad_id={AD5}", f"ad_id={AD2}"))
+    params = json.loads(db.get_session("browser-1")["ad_params"])
+    assert params["ad_id"] == AD2 and "fbclid" not in params and "lp" not in params
+
+
+def test_a_sent_sale_gets_its_hidden_click_back_and_nothing_else_changes(meta):
+    now = time.time()
+    clicked, checkout_at = int((now - 600) * 1000) / 1000, now - 370
+    fbc = attribution.make_fbc("FAKEcheckoutclick1", clicked)
+    visit = {"ad_id": AD5, "ad_name": "B2", "adset_name": "85", "campaign_name": "sperm", "at": clicked,
+             "lp": "uh-sales-page", "click": attribution.click_key("FAKEcheckoutclick1")}
+    db.upsert_session("b5393", fbp="fb.1.1.5393", checkout_token="chk5393", fbc=fbc, ad_seen_at=checkout_at,
+                      ad_params=json.dumps({"ad_id": AD5, "utm_source": "facebook"}), ad_history=json.dumps([visit]))
+    o = order(5393, now - 360)
+    rec = {**attribution.resolve(o, db.get_session("b5393"))["attribution"], "fbc": fbc}
+    assert (rec["ad_id"], rec["click"], rec["lp"]) == (AD5, False, "")          # as it was stored
+    db.upsert_order(o)
+    db.mark_order("5393", "sent", kind="purchase")
+    db.set_order_attribution("5393", rec)
+    assert asyncio.run(tracking.realign_sent(o, rec)) is True
+    fixed = db.orders_by_id(["5393"])["5393"]["attribution"]
+    assert (fixed["click"], fixed["lp"], fixed["click_at"], fixed["click_restored"]) == (True, "uh-sales-page", clicked, True)
+    changed = {k for k in fixed if fixed[k] != rec.get(k)}
+    assert changed == {"click", "lp", "click_at", "click_restored"}
+    assert asyncio.run(tracking.realign_sent(o, fixed)) is False
+    assert meta.events() == []
+    # A record whose sent click isn't the one the browser holds for that ad is left alone.
+    other = {**rec, "fbc": attribution.make_fbc("FAKEanotherclick9", clicked)}
+    assert attribution.restore_click(other, [visit]) is other

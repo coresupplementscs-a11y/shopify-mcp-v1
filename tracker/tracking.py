@@ -1757,6 +1757,13 @@ async def realign_sent(order: dict, rec: Any) -> bool:
     sess, _ = match_session(order)
     if not sess.get("client_id"):
         return False
+    restored = attribution.restore_click(rec, sess.get("ad_history"))
+    if restored is not rec:
+        # Its checkout page hid the click (#c5393): the same ad, now with the click Meta was sent.
+        if not db.realign_order_attribution(str(order["id"]), rec["fbc"], restored):
+            return False
+        log.info("Order %s: its ad click was put back on the record; nothing was sent", order.get("name") or order["id"])
+        return True
     cleaned = _without_self_assists(rec, sess)
     new = await decide(order, sess, None)
     if new["fbc"] != rec["fbc"]:

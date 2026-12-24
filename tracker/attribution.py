@@ -575,6 +575,38 @@ def add_ad_visit(raw: Any, visit: dict) -> list[dict]:
     return history[-HISTORY_MAX:]
 
 
+def same_visit(stored: Any, params: dict) -> dict:
+    """The ad parameters to keep when a page without a click id follows a clicked arrival from the same ad: the
+    arrival's own, plus anything only the new page names. {} when it isn't that (another ad, or no click before)."""
+    try:
+        old = json.loads(stored) if isinstance(stored, str) else dict(stored or {})
+    except ValueError:
+        return {}
+    if not isinstance(old, dict) or old.get("fbclid") != "1" or params.get("fbclid") == "1":
+        return {}
+    ad = str(utm_ids(old).get("ad_id") or "")
+    if not ad or ad != str(utm_ids(params).get("ad_id") or ""):
+        return {}
+    return {**params, **old}
+
+
+def restore_click(rec: Any, history: Any) -> Any:
+    """A sale's record whose own ad click was hidden by a later page of the same visit (its checkout page: same ad,
+    no click id), with the click, its moment and its landing page put back. Only when the click Meta was sent is the
+    very one the browser's history holds for that ad; anything else is returned as it is."""
+    if not (isinstance(rec, dict) and rec.get("meta") and rec.get("source") == "browser" and not rec.get("click")
+            and rec.get("ad_id") and rec.get("fbc")):
+        return rec
+    key, at = click_key(fbc_fbclid(rec["fbc"])), _float(rec.get("click_at"))
+    if at is None:
+        return rec
+    for v in reversed(ad_history(history)):
+        if (v.get("click") == key and str(v["ad_id"]) == str(rec["ad_id"]) and 0 <= at - v["at"] < REPEAT_SECONDS):
+            return {**rec, "click": True, "click_at": v["at"], "lp": rec.get("lp") or v.get("lp") or "",
+                    "ids_stripped": bool(rec.get("ids_stripped") or v.get("ids_stripped")), "click_restored": True}
+    return rec
+
+
 # --- Meta's names (R7) --------------------------------------------------------------
 
 _index: list = [None, {}]                       # [the catalog list, its indexes]
