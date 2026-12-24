@@ -107,13 +107,7 @@
       "seo-article-every-2-days": {"path": "C:\\Users\\pc\\Desktop\\core-seo\\seo\\article-queue.md", "max_age_h": 26},
       "ads-rejection-learner": {"path": "D:\\claude-work\\rejection-brain\\status.json", "max_age_h": 26}
     },
-    "expected": {
-      "creative-strategist-nightly-local": {
-        "name": "Creative strategist nightly report",
-        "path": "C:\\Users\\pc\\Desktop\\spermfuel-plus\\creative-strategist-agent\\daily\\*",
-        "max_age_h": 26
-      }
-    },
+    "expected": {},
     "name_overrides": {"poa-fines-inbox-check": "Daily personal inbox check"}
   },
 
