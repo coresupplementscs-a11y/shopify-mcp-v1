@@ -413,8 +413,10 @@ async def _profit_and_loss(args: dict) -> dict:
 
 async def _tracking_health(args: dict) -> dict:
     st = await hub._status()
+    back = st.get("backend") or {}
     return {"headline": st.get("headline"), "level": st.get("level"), "reasons": st.get("reasons"),
-            "checks": [_pick(c, ("name", "status", "detail")) for c in st.get("checks") or []]}
+            "checks": [_pick(c, ("name", "status", "detail")) for c in st.get("checks") or []],
+            "back_end": {"headline": back.get("headline"), "level": back.get("level"), "reasons": back.get("reasons")}}
 
 
 RUNNERS = {"ad_performance": _ad_performance, "orders": _orders, "daily_breakdown": _daily_breakdown,

@@ -1064,8 +1064,38 @@ async def api_pnl(request: Request) -> dict:
 
 # --- overview -----------------------------------------------------------------------
 
+def _part(checks: list[dict], back: bool) -> list[dict]:
+    """One group of a run's checks: the back end's, or the tracking ones (runs from before have only those)."""
+    return [c for c in checks if (c.get("group") == "backend") == back]
+
+
+def _reasons(checks: list[dict], problem: str) -> list[str]:
+    bad = sorted((c for c in checks if c.get("status") != "ok"),
+                 key=lambda c: -watchdog.RANK.get(c.get("status"), 1))
+    return ([problem] if problem else []) + [c.get("detail", "") for c in bad]
+
+
+def _shown(checks: list[dict]) -> list[dict]:
+    return [{**{k: c.get(k) for k in ("id", "name", "status", "detail")},
+             **({"blind": True} if c.get("blind") else {})} for c in checks]
+
+
+def _back_end(runs: list[dict], problem: str) -> dict:
+    """The back end's own verdict, worked out from its checks in each run. A run without them
+    (stored before Dec 23 2026) is "none": no data, never green."""
+    checks = _part(runs[-1]["results"], True) if runs else []
+    level = watchdog.worst(checks) if checks else ""
+    if problem and level in ("", "ok"):
+        level = "warn"
+    return {"level": level, "headline": HEADLINES.get(level, "No data yet"), "reasons": _reasons(checks, problem),
+            "checks": _shown(checks),
+            "timeline": [{"at": r["run_at"], "status": watchdog.worst(part) if part else "none"}
+                         for r in runs for part in (_part(r["results"], True),)]}
+
+
 async def _status() -> dict:
-    """The latest watchdog verdict, re-checked live when it is over 15 minutes old."""
+    """The latest watchdog verdict, re-checked live when it is over 15 minutes old. The top level is
+    tracking health; `backend` is the second set of checks."""
     now = time.time()
     runs = db.watchdog_runs(now - 86400)
     latest = runs[-1] if runs else None
@@ -1080,20 +1110,18 @@ async def _status() -> dict:
         except Exception as e:
             log.exception("hub: live watchdog run failed")
             problem = f"Couldn't run the health checks just now ({type(e).__name__})."
-    checks = latest["results"] if latest else []
-    level = latest["status"] if latest else "warn"
+    checks = _part(latest["results"], False) if latest else []
+    level = watchdog.worst(checks) if latest else "warn"
     if problem and level == "ok":
         level = "warn"
-    bad = sorted((c for c in checks if c.get("status") != "ok"),
-                 key=lambda c: -watchdog.RANK.get(c.get("status"), 1))
-    reasons = ([problem] if problem else []) + [c.get("detail", "") for c in bad]
     checked_at = latest["run_at"] if latest else None
     return {
-        "level": level, "headline": HEADLINES.get(level, "Needs a look"), "reasons": reasons,
-        "checks": [{k: c.get(k) for k in ("id", "name", "status", "detail")} for c in checks],
+        "level": level, "headline": HEADLINES.get(level, "Needs a look"), "reasons": _reasons(checks, problem),
+        "checks": _shown(checks),
         "checked_at": checked_at, "checked_ago": watchdog.ago(checked_at),
-        "timeline": [{"at": r["run_at"], "status": r["status"]} for r in runs],
+        "timeline": [{"at": r["run_at"], "status": watchdog.worst(_part(r["results"], False))} for r in runs],
         "mode": "test" if config.META_TEST_EVENT_CODE else "live",
+        "backend": _back_end(runs, problem),
     }
 
 

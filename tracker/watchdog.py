@@ -7,16 +7,24 @@ It also suggests fixes (proposals) that only happen once the owner approves
 them in the hub: resending an order a pixel never got (to that pixel only),
 counting a rebill-looking tag as MRR, and a heads-up about a landing page
 that drops the ad ids.
+
+(Dec 23 2026) Two groups of checks run together: these ("is the chain working")
+and backend_checks ("is every value the right one, is the server healthy"),
+marked group "backend". A check that is ok only because it couldn't judge is
+marked `blind`. A check that raises is recorded as failed, never left out.
 """
 import datetime as dt
+import inspect
 import json
 import logging
 import math
 import shutil
 import time
+import traceback
 from typing import Any, Optional
 
 import attribution
+import backend_checks
 import config
 import db
 import ipstats
@@ -59,8 +67,21 @@ def ago(ts: Optional[float]) -> str:
     return f"{s // 86400} days ago"
 
 
-def _c(cid: str, name: str, status: str, detail: str) -> dict:
-    return {"id": cid, "name": name, "status": status, "detail": detail}
+def _c(cid: str, name: str, status: str, detail: str, group: str = "", blind: bool = False) -> dict:
+    """One check's verdict. `group` is absent on the tracking checks ("backend": backend_checks).
+    `blind`: ok only because it couldn't judge. Stored runs from before have neither."""
+    out = {"id": cid, "name": name, "status": status, "detail": detail}
+    if group:
+        out["group"] = group
+    if blind and status == "ok":
+        out["blind"] = True
+    return out
+
+
+def label(check: dict) -> str:
+    """A check's name in an alert, saying which part it is about."""
+    name = str(check.get("name") or check.get("id") or "")
+    return f"Back end: {name}" if check.get("group") == backend_checks.GROUP else name
 
 
 def worst(checks: list[dict]) -> str:
@@ -154,7 +175,7 @@ async def _orders_check(now: float) -> dict:
             parts.append(f"waiting over 30 min: {', '.join(stuck[:5])}")
         return _c("orders", name, "fail", "; ".join(parts))
     if not orders:
-        return _c("orders", name, "ok", "No orders in the last 24 hours.")
+        return _c("orders", name, "ok", "No orders in the last 24 hours.", blind=True)
     return _c("orders", name, "ok",
               f"{len(orders)} orders in 24 h: {counts['sent']} sent to Meta, {counts['skipped']} skipped on purpose"
               + (f", {counts['pending']} being processed" if counts.get("pending") else "") + ".")
@@ -207,7 +228,7 @@ async def _pnl_revenue_check(now: float) -> dict:
             off.append((label, ours, shop))
     if not off and not missing:
         if not checked:
-            return _c("pnl_revenue", name, "ok", "No order old enough to compare yet.")
+            return _c("pnl_revenue", name, "ok", "No order old enough to compare yet.", blind=True)
         return _c("pnl_revenue", name, "ok",
                   f"All {checked} orders of the last day are in the P&L at exactly Shopify's amount.")
     asked = await pnl.resync_shopify(dt.datetime.fromtimestamp(now - 2 * 86400, config.store_tz()).date().isoformat())
@@ -283,7 +304,7 @@ def _visitor_ips_check(now: float) -> dict:
     else:
         detail = f"Too few visitors in 48 h to compare addresses yet ({n})." + (
             f" T{named[1:]}" if named else "")
-    return _c("visitor_ips", name, status, detail)
+    return _c("visitor_ips", name, status, detail, blind=n < ADDRESS_MIN_VISITORS)
 
 
 def _delivery_check(pixel: dict, now: float) -> dict:
@@ -318,7 +339,7 @@ def _emq_check(pixel: dict) -> Optional[dict]:
     event = emq_event(scores)
     if event is None:
         return _c(f"emq:{pid}", f"Match quality · {pixel_label(pid)}", "ok",
-                  "Meta hasn't scored this pixel yet.")
+                  "Meta hasn't scored this pixel yet.", blind=True)
     score = _score(scores[event])
     status = "ok" if score >= 7 else "warn" if score >= 5 else "fail"
     return _c(f"emq:{pid}", f"Match quality · {pixel_label(pid)}", status,
@@ -348,7 +369,7 @@ def _stripped_check(now: float) -> dict:
     if not stripped:
         return _c("stripped", name, "ok",
                   f"None of the {total} visits from Meta ads in 24 h lost their ad ID on the way." if total else
-                  "No visit from a Meta ad in the last 24 hours.")
+                  "No visit from a Meta ad in the last 24 hours.", blind=not total)
     hosts = _where(stripped)
     where = f" through {', '.join(hosts[:2])}" if hosts else ""
     # Links name the ad and its ad set in either order, and some pages turn spaces into "+":
@@ -549,7 +570,8 @@ async def _landing_pages_check(now: float) -> Optional[dict]:
         return None
     pages = landing_pages(meta_ads.cached_links())
     if not pages:
-        return _c("landing_pages", name, "ok", "No live ad links to a landing page off the store.")
+        return _c("landing_pages", name, "ok", "No live ad links to a landing page off the store.",
+                  blind=not meta_ads.cached_links())
     bad, unread = [], []
     for page, n in sorted(pages.items(), key=lambda kv: -kv[1])[:8]:
         at, missing = _landing_seen.get(page, (0.0, None))
@@ -610,7 +632,8 @@ def _unnamed_sales_check(now: float) -> dict:
     meta = [r for r in db.orders_since(now - days * 86400, ("sent",))
             if r["kind"] == "purchase" and isinstance(r["attribution"], dict) and r["attribution"].get("meta")]
     if not meta:
-        return _c("unnamed_sales", name, "ok", f"No new sale credited to Meta in the last {days} days yet.")
+        return _c("unnamed_sales", name, "ok", f"No new sale credited to Meta in the last {days} days yet.",
+                  blind=True)
     loose = [r for r in meta
              if not any(r["attribution"].get(k) for k in ("ad_id", "ad_name", "adset_name", "campaign_name"))
              and now - float(r.get("received_at") or 0) > UNNAMED_GRACE]
@@ -634,7 +657,7 @@ async def _journey_check(now: float) -> dict:
             await tracking.journey_for(recent[-1]["order_json"])
             st = tracking.journey_status()
     if not st:
-        return _c("journey", name, "ok", "Not checked yet: it is read with the next order.")
+        return _c("journey", name, "ok", "Not checked yet: it is read with the next order.", blind=True)
     if st.get("ok"):
         return _c("journey", name, "ok", "Shopify shares each buyer's visits, so a sale gets its last ad click "
                                          f"even when the storefront pixel missed it. Last read {ago(st.get('at'))}.")
@@ -645,7 +668,7 @@ def _first_visit_check(now: float) -> dict:
     name = "Sales credited from a first visit only"
     sales = [r for r in db.orders_since(now - 7 * 86400, ("sent",)) if r["kind"] == "purchase"]
     if not sales:
-        return _c("first_visit", name, "ok", "No new sale sent to Meta in the last 7 days yet.")
+        return _c("first_visit", name, "ok", "No new sale sent to Meta in the last 7 days yet.", blind=True)
     first = sum(1 for r in sales if (r["attribution"] or {}).get("source") in ("first_visit", "first_visit_unverified"))
     share = first / len(sales)
     detail = (f"{first} of {len(sales)} new sales in 7 days ({round(100 * share)}%) were credited from the "
@@ -675,7 +698,7 @@ def _meta_vs_store_check(rows: list[dict], now: float) -> dict:
     ads = {a for a, v in meta.items() if v} | set(store)
     differ = [a for a in ads if round(meta.get(a, 0.0)) != store.get(a, 0)]
     if not ads:
-        return _c("meta_vs_store", name, "ok", "No ad sales today yet, in Meta or in the store.")
+        return _c("meta_vs_store", name, "ok", "No ad sales today yet, in Meta or in the store.", blind=True)
     if not differ:
         return _c("meta_vs_store", name, "ok",
                   f"Today Meta's purchase count matches the store's confirmed sales on all {len(ads)} ads with sales.")
@@ -684,99 +707,144 @@ def _meta_vs_store_check(rows: list[dict], now: float) -> dict:
               "store confirmed. Meta also counts view and estimated sales, so some difference is normal.")
 
 
-async def run_checks() -> list[dict]:
-    now = time.time()
-    checks = []
-
+def _storage_check() -> dict:
     problem = config.data_dir_problem()
     disk_status, disk_note = _disk()
-    checks.append(_c("storage", "Storage", "fail" if problem else disk_status,
-                     problem or ("History is saved on the Railway volume and survives restarts." + disk_note)))
+    return _c("storage", "Storage", "fail" if problem else disk_status,
+              problem or ("History is saved on the Railway volume and survives restarts." + disk_note))
 
+
+def _settings_check() -> dict:
     missing = config.missing_required()
     settings = missing + config.EXTRA_PIXEL_PROBLEMS
-    checks.append(_c("settings", "Settings", "fail" if missing else "warn" if settings else "ok",
-                     "; ".join(settings) if settings else
-                     ("Live: sending to Meta for real." if not config.META_TEST_EVENT_CODE
-                      else "Test mode: events only show in Events Manager > Test events.")))
+    return _c("settings", "Settings", "fail" if missing else "warn" if settings else "ok",
+              "; ".join(settings) if settings else
+              ("Live: sending to Meta for real." if not config.META_TEST_EVENT_CODE
+               else "Test mode: events only show in Events Manager > Test events."))
 
+
+def _pixel_check(now: float) -> dict:
     last = db.last_pixel_seen()
     if last is None:
-        checks.append(_c("pixel", "Storefront pixel", "fail", "The storefront has never reported a visit."))
-    else:
-        age = now - last
-        status = "ok" if age <= 2 * 3600 else "warn" if age <= 6 * 3600 else "fail"
-        checks.append(_c("pixel", "Storefront pixel", status, f"Last shopper activity {ago(last)}."))
+        return _c("pixel", "Storefront pixel", "fail", "The storefront has never reported a visit.")
+    age = now - last
+    status = "ok" if age <= 2 * 3600 else "warn" if age <= 6 * 3600 else "fail"
+    return _c("pixel", "Storefront pixel", status, f"Last shopper activity {ago(last)}.")
 
-    checks.append(_visitor_ips_check(now))
 
+def _shopify_check(now: float) -> dict:
     last_poll = float(db.kv_get("last_poll_ok") or 0)
-    checks.append(_c("shopify", "Shopify connection", "ok" if now - last_poll <= 900 else "fail",
-                     f"Order list read {ago(last_poll)}." if last_poll else "Shopify has never answered."))
+    return _c("shopify", "Shopify connection", "ok" if now - last_poll <= 900 else "fail",
+              f"Order list read {ago(last_poll)}." if last_poll else "Shopify has never answered.")
 
-    checks.append(await _webhook_check())
-    checks.append(await _orders_check(now))
-    checks.append(await _pnl_revenue_check(now))
 
-    for pixel in meta_capi.destinations():
-        checks.append(_delivery_check(pixel, now))
-
+def _renewals_check(now: float) -> dict:
     bad = db.renewal_orders_sent_as_purchase(now - 7 * 86400)
     # The owner calls subscription rebills MRR; the check id stays "renewals".
-    checks.append(_c("renewals", "MRR kept out of sales", "fail" if bad else "ok",
-                     f"Sent as Purchase by mistake: {', '.join(bad[:5])}" if bad else
-                     "MRR orders go to Meta as SubscriptionRenewal, never as Purchase."))
+    return _c("renewals", "MRR kept out of sales", "fail" if bad else "ok",
+              f"Sent as Purchase by mistake: {', '.join(bad[:5])}" if bad else
+              "MRR orders go to Meta as SubscriptionRenewal, never as Purchase.")
 
+
+def _details_check(now: float) -> dict:
     keys = db.purchase_match_keys(now - 7 * 86400)
     if not keys:
-        checks.append(_c("details", "Customer details on sales", "ok", "No live sale in the last 7 days yet."))
-    else:
-        pct = {k: round(100 * sum(1 for m in keys if k in m.split(",")) / len(keys))
-               for k in ("em", "ph", "client_ip_address", "client_user_agent", "fbc")}
-        weak = [k for k in ("em", "client_ip_address", "client_user_agent") if pct[k] < 90]
-        checks.append(_c("details", "Customer details on sales", "warn" if weak else "ok",
-                         f"Of {len(keys)} sales in 7 days: email {pct['em']}%, phone {pct['ph']}%, "
-                         f"IP {pct['client_ip_address']}%, browser {pct['client_user_agent']}%, "
-                         f"ad click {pct['fbc']}%."))
+        return _c("details", "Customer details on sales", "ok", "No live sale in the last 7 days yet.", blind=True)
+    pct = {k: round(100 * sum(1 for m in keys if k in m.split(",")) / len(keys))
+           for k in ("em", "ph", "client_ip_address", "client_user_agent", "fbc")}
+    weak = [k for k in ("em", "client_ip_address", "client_user_agent") if pct[k] < 90]
+    return _c("details", "Customer details on sales", "warn" if weak else "ok",
+              f"Of {len(keys)} sales in 7 days: email {pct['em']}%, phone {pct['ph']}%, "
+              f"IP {pct['client_ip_address']}%, browser {pct['client_user_agent']}%, "
+              f"ad click {pct['fbc']}%.")
 
-    for pixel in meta_capi.destinations():
-        emq = _emq_check(pixel)
-        if emq:
-            checks.append(emq)
 
-    checks.append(_stripped_check(now))
-    checks.append(_stand_in_check(now))
-    checks.append(_link_tag_check(now))
-    links = await _ad_links_check()
-    if links:
-        checks.append(links)
+async def _ad_spend_checks(now: float) -> list[dict]:
+    if not config.META_AD_ACCOUNT_IDS:
+        return [_c("ads", "Ad spend connection", "warn",
+                   "Not connected yet: add META_ADS_TOKEN and META_AD_ACCOUNT_IDS to see spend and ROAS.")]
+    today = dt.datetime.now(config.store_tz()).date().isoformat()
+    ins = await meta_ads.ad_insights(today, today)
+    out = [_c("ads", "Ad spend connection", "ok" if ins["connected"] else "warn",
+              f"Reading spend and sales per ad from {len(config.META_AD_ACCOUNT_IDS)} ad account(s)."
+              if ins["connected"] else ins["error"])]
+    if ins["connected"]:
+        out += await _guard("meta_vs_store", "Meta vs store sales per ad", lambda: _todays_ad_sales(ins["rows"], now))
+    return out
+
+
+def _todays_ad_sales(rows: list[dict], now: float) -> dict:
+    import evoria                               # Core's sales against Core's ads only
+    evo, camps = evoria.ad_ids(), evoria.campaign_ids()
+    return _meta_vs_store_check([r for r in rows if not evoria.owns(r, evo, camps)], now)
+
+
+def _crashed(cid: str, name: str, e: BaseException) -> dict:
+    """A check that raised counts as failed. The log gets the place, never the message."""
+    where = traceback.extract_tb(e.__traceback__)[-1] if e.__traceback__ else None
+    log.error("check %s crashed: %s at %s", cid, type(e).__name__, f"line {where.lineno}" if where else "?")
+    return _c(cid, name, "fail", f"This check crashed ({type(e).__name__}).")
+
+
+async def _guard(cid: str, name: str, fn) -> list[dict]:
+    """The checks `fn` gives (one, a list, or none when it doesn't apply), or the record that it
+    crashed. One crashing check never stops the others."""
     try:
-        landing = await _landing_pages_check(now)
-        if landing:
-            checks.append(landing)
-    except Exception as e:                      # never a reason to fail the checks
-        log.info("landing pages check failed: %s", type(e).__name__)
+        got = fn()
+        if inspect.isawaitable(got):
+            got = await got
+    except Exception as e:
+        return [_crashed(cid, name, e)]
+    return got if isinstance(got, list) else [got] if got else []
+
+
+def _destinations() -> list[dict]:
+    try:
+        return meta_capi.destinations()
+    except Exception:
+        return []
+
+
+async def run_checks() -> list[dict]:
+    now = time.time()
+    checks: list[dict] = []
+
+    async def add(cid: str, name: str, fn) -> None:
+        checks.extend(await _guard(cid, name, fn))
+
+    await add("storage", "Storage", _storage_check)
+    await add("settings", "Settings", _settings_check)
+    await add("pixel", "Storefront pixel", lambda: _pixel_check(now))
+    await add("visitor_ips", "Visitors' own addresses", lambda: _visitor_ips_check(now))
+    await add("shopify", "Shopify connection", lambda: _shopify_check(now))
+    await add("webhook", "Instant order notifications", _webhook_check)
+    await add("orders", "Every order accounted for", lambda: _orders_check(now))
+    await add("pnl_revenue", "P&L revenue matches Shopify", lambda: _pnl_revenue_check(now))
+    for pixel in _destinations():
+        pid = pixel["pixel_id"]
+        await add(f"pixel:{pid}", f"Dataset {pid}", lambda: _delivery_check(pixel, now))
+    await add("renewals", "MRR kept out of sales", lambda: _renewals_check(now))
+    await add("details", "Customer details on sales", lambda: _details_check(now))
+    for pixel in _destinations():
+        pid = pixel["pixel_id"]
+        await add(f"emq:{pid}", f"Match quality \u00b7 {pid}", lambda: _emq_check(pixel))
+    await add("stripped", "Ad tags without an ad ID", lambda: _stripped_check(now))
+    await add("click_ids", "Meta's click ID on ad visits", lambda: _stand_in_check(now))
+    await add("link_tags", "Facebook link tags", lambda: _link_tag_check(now))
+    await add("ad_links", "Ad links name their ad", _ad_links_check)
+    await add("landing_pages", "Landing pages are tracked", lambda: _landing_pages_check(now))
     try:
         await _name_unnamed_sales(now)
     except Exception as e:                      # never a reason to fail the checks
         log.info("naming unnamed sales failed: %s", type(e).__name__)
-    checks.append(_unnamed_sales_check(now))
-    checks.append(await _journey_check(now))
-    checks.append(_first_visit_check(now))
-
-    if config.META_AD_ACCOUNT_IDS:
-        today = dt.datetime.now(config.store_tz()).date().isoformat()
-        ins = await meta_ads.ad_insights(today, today)
-        checks.append(_c("ads", "Ad spend connection", "ok" if ins["connected"] else "warn",
-                         f"Reading spend and sales per ad from {len(config.META_AD_ACCOUNT_IDS)} ad account(s)."
-                         if ins["connected"] else ins["error"]))
-        if ins["connected"]:
-            import evoria                       # Core's sales against Core's ads only
-            evo, camps = evoria.ad_ids(), evoria.campaign_ids()
-            checks.append(_meta_vs_store_check([r for r in ins["rows"] if not evoria.owns(r, evo, camps)], now))
-    else:
-        checks.append(_c("ads", "Ad spend connection", "warn",
-                         "Not connected yet: add META_ADS_TOKEN and META_AD_ACCOUNT_IDS to see spend and ROAS."))
+    await add("unnamed_sales", "Meta sales that name their ad", lambda: _unnamed_sales_check(now))
+    await add("journey", "Shopify visit history", lambda: _journey_check(now))
+    await add("first_visit", "Sales credited from a first visit only", lambda: _first_visit_check(now))
+    await add("ads", "Ad spend connection", lambda: _ad_spend_checks(now))
+    try:
+        checks.extend(await backend_checks.run(tracking_checks=tuple(checks)))
+    except Exception as e:                      # the whole second set failing is itself a red check
+        checks.append({**_crashed("be_run", "The back-end checks", e), "group": backend_checks.GROUP})
     return checks
 
 
@@ -885,7 +953,10 @@ async def refresh_emq() -> None:
 async def tick() -> dict:
     if time.time() - _state["emq_at"] > EMQ_REFRESH_SECONDS:
         _state["emq_at"] = time.time()
-        await refresh_emq()
+        try:
+            await refresh_emq()
+        except Exception as e:                  # a new score failing to arrive must not stop the checks
+            log.error("watchdog: match quality refresh failed: %s", type(e).__name__)
     checks = await run_checks()
     status = worst(checks)
     db.add_watchdog_run(status, checks)
@@ -895,8 +966,21 @@ async def tick() -> dict:
         log.exception("watchdog: proposals failed")
     previous = db.kv_get("watchdog_status")
     db.kv_set("watchdog_status", status)
-    if status == "fail" and previous != "fail":
-        import worker                           # late import: worker starts this loop
-        failing = "; ".join(f"{c['name']}: {c['detail']}" for c in checks if c["status"] == "fail")
-        await worker.alert(f"Watchdog: {failing}", key="watchdog")
+    await _alert_newly_red(checks, previous)
     return {"status": status, "checks": checks}
+
+
+async def _alert_newly_red(checks: list[dict], previous: Optional[str]) -> None:
+    """One alert when tracking turns red and one when the back end does: a back-end check that stays
+    red must not silence a tracking failure that comes later."""
+    red = {c.get("group") or "tracking" for c in checks if c["status"] == "fail"}
+    try:
+        was = set(json.loads(db.kv_get("watchdog_red") or ("[\"tracking\"]" if previous == "fail" else "[]")))
+    except (TypeError, ValueError):
+        was = set()
+    db.kv_set("watchdog_red", json.dumps(sorted(red)))
+    for group in sorted(red - was):
+        import worker                           # late import: worker starts this loop
+        failing = "; ".join(f"{label(c)}: {c['detail']}" for c in checks
+                            if c["status"] == "fail" and (c.get("group") or "tracking") == group)
+        await worker.alert(f"Watchdog: {failing}", key="watchdog" if group == "tracking" else f"watchdog_{group}")

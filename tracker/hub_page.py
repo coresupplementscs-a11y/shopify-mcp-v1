@@ -576,6 +576,7 @@ details.mini>summary:hover{color:var(--text)}
 .tick::before{content:"";position:absolute;inset:-7px -3px}
 .tick.warn{background:var(--warn)}
 .tick.fail{background:var(--fail)}
+.tick.none{background:var(--faint)}                            /* a run from before the back-end checks */
 .tick:hover{box-shadow:0 0 0 2px var(--raised),0 0 0 3px var(--text)}
 .strip-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12.5px}
 .strip-axis{display:flex;justify-content:space-between;color:var(--faint);font-size:11.5px;margin-top:6px}
@@ -932,9 +933,23 @@ footer a,.linkbtn{color:var(--dim)}
     </details>
   </section>
 
+  <section class="sec" id="sec-server" aria-labelledby="h-server">
+    <div class="sec-h">
+      <div><h2 id="h-server">Back end</h2><div class="sub">Inside the tracker: is every value sent to Meta the right one, and is the server healthy.</div></div>
+      <span class="spin" aria-hidden="true"></span>
+    </div>
+    <div class="sec-msg"></div>
+    <div class="sec-body"></div>
+    <div id="backRunDetail"></div>
+    <details class="mini" id="backHistory">
+      <summary>Problems in the last 24 hours</summary>
+      <div id="backList" class="sub">Loading&hellip;</div>
+    </details>
+  </section>
+
   <section class="sec" id="sec-internal" aria-labelledby="h-internal">
     <div class="sec-h">
-      <div><h2 id="h-internal">Internal systems</h2><div class="sub">Your PC: local tools, scheduled jobs, money files and the P&amp;L.</div></div>
+      <div><h2 id="h-internal">PC and office tools</h2><div class="sub">Your PC: local tools, scheduled jobs, money files and the P&amp;L.</div></div>
       <span class="spin" aria-hidden="true"></span>
     </div>
     <div class="sec-msg"></div>
@@ -1512,7 +1527,7 @@ var PNL = (function () {
   var REFRESH_MS = 60000;
   // One API call feeds these page sections.
   // Nov 19 2026: Assists, Last link click, Match quality and Tools are off the page (Marwan: "remove the fillers").
-  var SECTIONS = {overview: ['status'], internal: ['internal'], proposals: ['approvals'], pnl: ['pnl'], funnel: ['funnel'],
+  var SECTIONS = {overview: ['status', 'server'], internal: ['internal'], proposals: ['approvals'], pnl: ['pnl'], funnel: ['funnel'],
                   creatives: ['creatives'], orders: ['orders'], campaigns: ['campaigns']};
   // The range tabs drive these. The P&L has its own chips; health and match quality have no range.
   var RANGED = ['funnel', 'campaigns', 'creatives', 'orders'];
@@ -1689,7 +1704,7 @@ var PNL = (function () {
     },
     funnel: function () { return '/hub/api/funnel?range=' + S.range; }
   };
-  var RENDER = {status: renderStatus, quality: renderQuality, approvals: renderApprovals, pnl: renderPnl,
+  var RENDER = {status: renderStatus, server: renderServer, quality: renderQuality, approvals: renderApprovals, pnl: renderPnl,
                 orders: renderOrders, creatives: renderCreatives, assists: renderAssists, funnel: renderFunnel,
                 campaigns: renderCampaigns, internal: renderInternal};
   // A crash on the server comes back as HTTP 200 holding only an `error`, and so does a P&L that
@@ -1848,6 +1863,8 @@ var PNL = (function () {
     $('#mark').setAttribute('title', 'Core HQ' + (st.name ? ' \u00b7 ' + st.name : '') + (dom ? ' (' + dom + ')' : ''));
     $('#updated').textContent = 'Updated ' + fmtClock(ov.generated_at || Date.now());
     var L = lvl((ov.status || {}).level);
+    var back = ((ov.status || {}).backend || {}).level;          // the dot shows the worse of the two
+    if (back && RANK[lvl(back)] > RANK[L]) L = lvl(back);
     setStatus(L, PILL[L]);
     renderOrderCount(ov.orders_all_time);
     renderSales(ov.sales_all_time, ov.sales_goal);
@@ -2094,18 +2111,23 @@ var PNL = (function () {
 
   function strip(timeline, nowMs, pick) {          // pick: the attribute a tick click is told by
     var start = nowMs - 86400000;
-    var counts = {ok: 0, warn: 0, fail: 0};
-    var runs = (timeline || []).map(function (r) { return {at: r.at, ms: toMs(r.at), s: lvl(r.status)}; })
+    var counts = {ok: 0, warn: 0, fail: 0, none: 0};
+    var rank = function (s) { return s === 'none' ? -1 : RANK[s]; };
+    var runs = (timeline || []).map(function (r) {
+        return {at: r.at, ms: toMs(r.at), s: r.status === 'none' ? 'none' : lvl(r.status)};
+      })
       .filter(function (r) { return r.ms != null && r.ms >= start - 60000; })
       // Problems are drawn last so they stay on top where ticks overlap.
-      .sort(function (a, b) { return RANK[a.s] - RANK[b.s]; });
+      .sort(function (a, b) { return rank(a.s) - rank(b.s); });
     var ticks = runs.map(function (r) {
       counts[r.s]++;
       var left = Math.min(100, Math.max(0, (r.ms - start) / 864000));
       return '<i class="tick ' + r.s + '" style="left:' + left.toFixed(2) + '%" ' + (pick || 'data-run') + '="' + esc(r.at) +
-        '" data-tip="' + esc(fmtClock(r.at, true) + ': ' + HEAD[r.s] + '. Click or tap for details.') + '"></i>';
+        '" data-tip="' + esc(fmtClock(r.at, true) + ': ' + (HEAD[r.s] || 'No data') + '. Click or tap for details.') +
+        '"></i>';
     }).join('');
-    var label = runs.length + ' checks in 24 hours: ' + counts.ok + ' all good, ' + counts.warn + ' needed a look, ' + counts.fail + ' broken';
+    var label = runs.length + ' checks in 24 hours: ' + counts.ok + ' all good, ' + counts.warn + ' needed a look, ' + counts.fail + ' broken' +
+      (counts.none ? ', ' + counts.none + ' with no data' : '');
     return '<div class="strip" role="img" aria-label="' + esc(label) + '">' +
       (ticks || '<span class="strip-empty">No checks recorded in the last 24 hours yet</span>') + '</div>' +
       '<div class="strip-axis"><span>24 h ago</span><span>Now</span></div>';
@@ -2139,6 +2161,41 @@ var PNL = (function () {
         strip(st.timeline, nowMs) + '</div>';
   }
 
+  // The second set of checks, drawn like Tracking health. A check that could not judge is not
+  // counted as passing: it is named on its own grey line.
+  function renderServer(ov) {
+    var st = (ov.status || {}).backend || {};
+    var has = !!st.level, L = has ? lvl(st.level) : '';
+    var words = st.headline || (has ? HEAD[L] : 'No data yet');
+    var reasons = (st.reasons || []).filter(Boolean);
+    var all = bySeverity(st.checks);
+    var bad = all.filter(function (c) { return c.status !== 'ok'; });
+    var good = all.filter(function (c) { return c.status === 'ok' && !c.blind; });
+    var unsure = all.filter(function (c) { return c.status === 'ok' && c.blind; });
+    var nowMs = toMs(ov.generated_at) || Date.now();
+    secBody('server').innerHTML =
+      '<div class="status-top"><span class="light ' + L + '" role="img" aria-label="' + esc(words) + '"></span><div class="status-text">' +
+        '<div class="headline">' + esc(words) + '</div>' +
+        (reasons.length
+          ? '<ul class="reasons">' + reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>'
+          : '<div class="sub">' + (all.length ? 'Every value that could be judged was right.' : 'These checks have not run yet.') +
+            '</div>') +
+      '</div></div>' +
+      (bad.length ? '<div class="checks">' + bad.map(tile).join('') + '</div>' : '') +
+      (good.length ? '<details class="mini"><summary>' + esc(num(good.length)) + ' checks passing</summary><div class="checks">' +
+        good.map(tile).join('') + '</div></details>' : '') +
+      (unsure.length ? '<div class="sub" style="margin-top:12px">Can\'t judge yet: ' +
+        esc(unsure.map(function (c) { return c.name; }).join(', ')) + '</div>' : '') +
+      '<div class="wd">' + strip(st.timeline, nowMs, 'data-brun') + '</div>';
+  }
+
+  // One stored run cut to one group of checks, with that group's own verdict.
+  function partOf(run, back) {
+    var checks = (run.checks || []).filter(function (c) { return (c.group === 'backend') === back; });
+    var level = checks.reduce(function (w, c) { return RANK[lvl(c.status)] > RANK[w] ? lvl(c.status) : w; }, 'ok');
+    return {at: run.at, checks: checks, status: level};
+  }
+
   // Cached for a minute and shared while in flight, so the history and a tick click make one call.
   function watchdogRuns(force) {
     if (!force && S.wd && Date.now() - S.wdAt < 60000) return Promise.resolve(S.wd);
@@ -2153,26 +2210,28 @@ var PNL = (function () {
     return p;
   }
 
-  function showRun(at) {
-    var box = $('#runDetail');
+  function showRun(at, back) {
+    var box = $(back ? '#backRunDetail' : '#runDetail');
     box.innerHTML = '<div class="run sub">Loading that check&hellip;</div>';
     watchdogRuns(false).then(function (runs) {
       var t = toMs(at), best = null, gap = Infinity;
       runs.forEach(function (r) { var g = Math.abs(toMs(r.at) - t); if (g < gap) { gap = g; best = r; } });
       if (!best) { box.innerHTML = '<div class="run sub">That check is no longer stored.</div>'; return; }
-      var L = lvl(best.status);
-      box.innerHTML = '<div class="run"><div class="run-h"><b>Check at ' + esc(fmtClock(best.at, true)) + ': ' + HEAD[L] + '</b>' +
-        '<button class="btn sm" type="button" data-close-run>Close</button></div>' +
-        '<div class="checks">' + bySeverity(best.checks).map(tile).join('') + '</div></div>';
+      var part = partOf(best, !!back), L = lvl(part.status);
+      var close = '<button class="btn sm" type="button" data-close-' + (back ? 'brun' : 'run') + '>Close</button></div>';
+      box.innerHTML = '<div class="run"><div class="run-h"><b>Check at ' + esc(fmtClock(part.at, true)) + ': ' +
+        (part.checks.length ? HEAD[L] : 'No data') + '</b>' + close +
+        '<div class="checks">' + bySeverity(part.checks).map(tile).join('') + '</div></div>';
     }, function (e) {
       if (!e.leaving) box.innerHTML = '<div class="errbox"><span>Couldn\'t load that check: ' + esc(e.message) + '</span></div>';
     });
   }
 
-  function renderHistory(force) {
-    var box = $('#wdList');
-    watchdogRuns(force).then(function (runs) {
-      var bad = runs.filter(function (r) { return lvl(r.status) !== 'ok'; });
+  function renderHistory(force, back) {
+    var box = $(back ? '#backList' : '#wdList');
+    watchdogRuns(force).then(function (all) {
+      var runs = all.map(function (r) { return partOf(r, !!back); }).filter(function (r) { return r.checks.length; });
+      var bad = runs.filter(function (r) { return r.status !== 'ok'; });
       if (!runs.length) { box.textContent = 'No checks recorded in the last 24 hours yet.'; return; }
       if (!bad.length) { box.textContent = 'All ' + runs.length + ' checks in the last 24 hours passed.'; return; }
       box.innerHTML = '<ul class="hist">' + bad.slice(0, 60).map(function (r) {
@@ -3227,11 +3286,14 @@ var PNL = (function () {
         msg.innerHTML = '<span class="err-t">' + esc(r.error) + '</span>';
         return;
       }
-      var L = lvl(r.status);
-      msg.innerHTML = '<span class="dot ' + L + '"></span> Checks finished: ' + HEAD[L] + '.';
+      var L = lvl(r.status), said = HEAD[L];
+      var own = partOf(r, false), back = partOf(r, true);
+      if (back.checks.length) said = 'Tracking: ' + HEAD[own.status] + '. Back end: ' + HEAD[back.status];
+      msg.innerHTML = '<span class="dot ' + L + '"></span> Checks finished: ' + said + '.';
       S.wd = null;
       loadSection('overview');
       if ($('#wdHistory').open) renderHistory(true);
+      if ($('#backHistory').open) renderHistory(true, true);
     }, function (e) {
       if (!e.leaving) msg.innerHTML = '<span class="err-t">Couldn\'t run the checks: ' + esc(e.message) + '</span>';
     }).then(function () {
@@ -3269,6 +3331,8 @@ var PNL = (function () {
     if ((el = t.closest('[data-funnel]'))) return setFunnel(el.dataset.funnel);
     if ((el = t.closest('[data-retry]'))) return loadSection(el.dataset.retry);
     if ((el = t.closest('[data-run]'))) return showRun(el.dataset.run);
+    if ((el = t.closest('[data-brun]'))) return showRun(el.dataset.brun, true);
+    if (t.closest('[data-close-brun]')) $('#backRunDetail').innerHTML = '';
     if ((el = t.closest('[data-irun]'))) return showInternalRun(el.dataset.irun);
     if (t.closest('[data-close-irun]')) $('#internalDetail').innerHTML = '';
     if ((el = t.closest('[data-resend]'))) return resend(el);
@@ -3282,6 +3346,7 @@ var PNL = (function () {
   document.addEventListener('toggle', function (ev) {
     var el = ev.target;
     if (el.id === 'wdHistory' && el.open) renderHistory(false);
+    if (el.id === 'backHistory' && el.open) renderHistory(false, true);
     if (el.classList && el.classList.contains('camp')) {
       if (el.open) S.closed.delete(el.dataset.camp); else S.closed.add(el.dataset.camp);
     }

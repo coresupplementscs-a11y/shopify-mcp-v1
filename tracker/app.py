@@ -55,6 +55,7 @@ import landing
 import meta_capi
 import shopify
 import tracking
+import vitals
 import worker
 
 logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -538,6 +539,7 @@ class PublicHostGate:
 @contextlib.asynccontextmanager
 async def lifespan(app):
     db.init()
+    vitals.mark_boot(os.environ.get("RAILWAY_GIT_COMMIT_SHA", ""))     # an unplanned restart shows in the watchdog
     started = tracking.tracking_start()
     log.info("Mode: %s. Reporting orders created after %s",
              "TEST (Events Manager > Test events only)" if config.META_TEST_EVENT_CODE else "LIVE",
@@ -590,7 +592,8 @@ def create_app() -> Starlette:
             *hub.routes,
             Mount("/", app=RequireAdmin(mcp_app)),
         ],
-        middleware=[Middleware(PublicHostGate)],
+        # CountAnswers first (outermost), so it also sees what the gate refuses. It changes no answer.
+        middleware=[Middleware(vitals.CountAnswers), Middleware(PublicHostGate)],
         lifespan=lifespan,
     )
     # The hub's login throttle needs the real caller, found the same way as for /collect.

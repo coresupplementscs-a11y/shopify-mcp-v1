@@ -791,7 +791,7 @@ def test_watchdog_names_a_landing_page_that_drops_the_ad_ids(wd, client):
 
 def test_watchdog_says_whether_shopify_visit_history_can_be_read(wd):
     assert checks()["journey"] == {"id": "journey", "name": "Shopify visit history", "status": "ok",
-                                   "detail": "Not checked yet: it is read with the next order."}
+                                   "detail": "Not checked yet: it is read with the next order.", "blind": True}
     db.upsert_order(c3711(time.time() - 60))                # something to ask about
     wd.mode = "denied"
     c = checks()["journey"]

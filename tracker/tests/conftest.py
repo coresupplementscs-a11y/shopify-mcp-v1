@@ -29,11 +29,12 @@ def _offline(request: httpx.Request):
 def no_network(monkeypatch):
     """A test that forgets to mock Meta, Shopify or the P&L app fails like a
     network outage instead of reaching the live store, ad account or P&L."""
+    import backend_checks
     import meta_ads
     import meta_capi
     import pnl
     import shopify
-    for module in (meta_capi, meta_ads, shopify, pnl):
+    for module in (meta_capi, meta_ads, shopify, pnl, backend_checks):
         monkeypatch.setattr(module, "_client", httpx.AsyncClient(transport=httpx.MockTransport(_offline)))
     meta_ads._slow.clear()              # an ad account Meta told to slow down in one test is fine in the next
     meta_ads._last_good.clear()
@@ -45,6 +46,18 @@ def no_earlier_deliveries():
     """(Dec 23 2026) Tests post the same event ids again and again; each starts with none seen."""
     import app
     app._delivered.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_earlier_vitals():
+    """(Dec 23 2026) Heartbeats, answer counts and the back-end checks' caches are kept in memory."""
+    import backend_checks
+    import vitals
+    vitals.clear()
+    backend_checks._meta_cache.clear()
+    backend_checks._matched.clear()
+    backend_checks._quick.update(db=None, at=0.0, answer=None, stale=[])
+    backend_checks._exposure.update(until=0.0, result=None, key=None)
 
 
 @pytest.fixture(autouse=True)

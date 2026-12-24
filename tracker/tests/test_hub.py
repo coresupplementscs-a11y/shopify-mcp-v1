@@ -1098,7 +1098,11 @@ def wd(monkeypatch, graph):
     for o, kind, name in ((sale, "purchase", "Purchase"), (rebill, "renewal", "SubscriptionRenewal")):
         db.upsert_order(o)
         db.mark_order(str(o["id"]), "sent", kind=kind, fbtrace_id="t")
-        db.record_event(name, f"x_{o['id']}", "webhook", "sent", {"user_data": GOOD_KEYS}, order_id=str(o["id"]))
+        # The event as the tracker really builds it (the back-end checks compare it with the order).
+        event = tracking.build_order_event(o, kind, {})
+        if kind == "purchase":
+            event["user_data"].update(fbc=GOOD_KEYS["fbc"], fbp=GOOD_KEYS["fbp"])
+        db.record_event(name, event["event_id"], "webhook", "sent", event, order_id=str(o["id"]))
     db.kv_set(f"emq:{MAIN}", json.dumps({"scores": {"Purchase": {"score": 8.4, "keys": {}}}, "taken_at": now}))
     return state
 
@@ -1115,15 +1119,18 @@ def test_watchdog_lists_the_visitor_address_check_right_after_the_pixel(wd):
 
 
 def test_watchdog_healthy_state_is_all_ok(wd):
-    checks = asyncio.run(watchdog.run_checks())
+    every = asyncio.run(watchdog.run_checks())
+    checks = [c for c in every if not c.get("group")]
     assert {c["id"]: c["status"] for c in checks} == {cid: "ok" for cid in HEALTHY_CHECKS}
-    assert watchdog.worst(checks) == "ok"
+    assert {c["group"] for c in every if c.get("group")} == {"backend"}
+    assert [c for c in every if c["status"] != "ok"] == []                    # the back end is healthy too
+    assert watchdog.worst(every) == "ok"
     by = {c["id"]: c for c in checks}
     assert by["orders"]["detail"].startswith("2 orders in 24 h: 2 sent to Meta")
     assert by["settings"]["detail"] == "Live: sending to Meta for real."
     assert by[f"emq:{MAIN}"]["detail"].startswith("Purchase scored 8.4/10")
-    assert all(set(c) == {"id", "name", "status", "detail"} for c in checks)
-    assert all(chr(0x2014) not in c["name"] + c["detail"] for c in checks)      # no em dashes for the owner
+    assert all(set(c) - {"blind"} == {"id", "name", "status", "detail"} for c in checks)
+    assert all(chr(0x2014) not in c["name"] + c["detail"] for c in every)       # no em dashes for the owner
 
 
 def _settled_sale(wd, oid, paid="59.95", hours=3, **over):

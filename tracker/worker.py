@@ -14,6 +14,7 @@ import backend
 import config
 import db
 import tracking
+import vitals
 import watchdog
 
 log = logging.getLogger("tracker.worker")
@@ -21,10 +22,27 @@ log = logging.getLogger("tracker.worker")
 _booted_at = time.time()
 
 
+def _amount(done: Any):
+    """How much one pass did, when the job says: a number, a list, or counts by kind."""
+    if isinstance(done, bool):
+        return None
+    if isinstance(done, (int, float)):
+        return done
+    if isinstance(done, (list, tuple, set)):
+        return len(done)
+    if isinstance(done, dict):
+        return sum(v for v in done.values() if isinstance(v, int) and not isinstance(v, bool))
+    return None
+
+
 async def _loop(name: str, interval: float, fn) -> None:
     while True:
         try:
-            await fn()
+            done = await fn()
+            try:                                    # the heartbeat never breaks the job
+                vitals.beat(name, _amount(done))
+            except Exception as e:
+                log.warning("%s loop: heartbeat failed: %s", name, type(e).__name__)
         except asyncio.CancelledError:
             raise
         except httpx.HTTPStatusError as e:       # a bad token every minute is one line, not a traceback
@@ -37,17 +55,19 @@ async def _loop(name: str, interval: float, fn) -> None:
         await asyncio.sleep(interval)
 
 
-async def _send_pending() -> None:
-    await tracking.process_pending()
+async def _send_pending():
+    done = await tracking.process_pending()
     await tracking.release_expired()
     await tracking.retry_timed_out()
+    return done
 
 
-async def _poll() -> None:
+async def _poll():
     new = await tracking.poll_orders(max(600, config.POLL_INTERVAL_SECONDS * 5))
     db.kv_set("last_poll_ok", str(time.time()))
     if new:
         log.info("Poller queued %d order(s)", len(new))
+    return len(new)
 
 
 async def _reconcile() -> None:
@@ -67,11 +87,12 @@ async def _reconcile() -> None:
         await alert(problem, key=_alert_key(problem))
 
 
-async def _retain() -> None:
+async def _retain():
     removed = db.prune(time.time(), config.SESSION_RETENTION_DAYS,
                        config.PIXEL_EVENT_RETENTION_DAYS, config.ORDER_RETENTION_DAYS)
     if any(removed.values()):
         log.info("Retention removed %s", removed)
+    return removed
 
 
 def _alert_key(problem: str) -> str:
@@ -204,19 +225,29 @@ async def _once(name: str, fn) -> None:
         log.exception("%s failed", name)
 
 
+def _intervals() -> dict[str, float]:
+    """Every background job and the seconds it sleeps between passes (the watchdog expects each)."""
+    return {"send": 10, "poll": config.POLL_INTERVAL_SECONDS, "reconcile": config.RECONCILE_INTERVAL_SECONDS,
+            "retention": 3600, "watchdog": config.WATCHDOG_INTERVAL_SECONDS, "backend": config.BACKEND_SYNC_SECONDS,
+            "creative db": config.CREATIVE_DB_SCAN_SECONDS}
+
+
 def start() -> list[asyncio.Task]:
     loop = asyncio.get_running_loop()
+    every = _intervals()
+    for name, interval in every.items():
+        vitals.register(name, interval)
     return [
         # Re-decides the last week's stored credit with the current resolver;
         # it never sends anything to Meta.
         loop.create_task(_once("attribution backfill", tracking.backfill_attribution)),
-        loop.create_task(_loop("send", 10, _send_pending)),
-        loop.create_task(_loop("poll", config.POLL_INTERVAL_SECONDS, _poll)),
-        loop.create_task(_loop("reconcile", config.RECONCILE_INTERVAL_SECONDS, _reconcile)),
-        loop.create_task(_loop("retention", 3600, _retain)),
-        loop.create_task(_loop("watchdog", config.WATCHDOG_INTERVAL_SECONDS, watchdog.tick)),
+        loop.create_task(_loop("send", every["send"], _send_pending)),
+        loop.create_task(_loop("poll", every["poll"], _poll)),
+        loop.create_task(_loop("reconcile", every["reconcile"], _reconcile)),
+        loop.create_task(_loop("retention", every["retention"], _retain)),
+        loop.create_task(_loop("watchdog", every["watchdog"], watchdog.tick)),
         # The Backend tab's reads: Shopify's orders after the sale and 17TRACK's parcels.
-        loop.create_task(_loop("backend", config.BACKEND_SYNC_SECONDS, backend.sync)),
+        loop.create_task(_loop("backend", every["backend"], backend.sync)),
         # The Creative DB: ads that crossed a rule are flagged for a breakdown, and pinged once.
         loop.create_task(_creative_db_loop()),
     ]

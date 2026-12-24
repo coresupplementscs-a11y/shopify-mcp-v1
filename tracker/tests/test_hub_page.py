@@ -96,7 +96,8 @@ if (src.indexOf(hook) < 0) { console.error('hook line not found'); process.exit(
 src = src.replace(hook, '  globalThis.H = {renderPnl: renderPnl, renderFunnel: renderFunnel, ' +
   'renderCreatives: renderCreatives, renderOrders: renderOrders, renderAssists: renderAssists, ' +
   'renderApprovals: renderApprovals, renderHeader: renderHeader, decide: decide, S: S, secEl: secEl, ' +
-  'loadSection: loadSection, resendMsg: resendMsg, secBody: secBody, renderBackend: renderBackend, renderDatabase: renderDatabase, renderCdb: renderCdb, CDB: CDB, renderInternal: renderInternal, showInternalRun: showInternalRun};\n' + hook);
+  'loadSection: loadSection, resendMsg: resendMsg, secBody: secBody, renderBackend: renderBackend, renderDatabase: renderDatabase, renderCdb: renderCdb, CDB: CDB, renderInternal: renderInternal, showInternalRun: showInternalRun, renderServer: renderServer, ' +
+  'renderStatus: renderStatus, showRun: showRun, renderHistory: renderHistory};\n' + hook);
 const els = {};
 function node(key) {
   const n = {key, id: key.charAt(0) === '#' ? key.slice(1) : '', dataset: {}, value: '', disabled: false, hidden: false,
@@ -176,6 +177,12 @@ const run = {
   resend: (d) => H.resendMsg(d),
   load: (d) => { answers = {['/hub/api/' + d[0]]: d[2]}; return H.loadSection(d[0]).then(() => H.secBody(d[1]).innerHTML); },
   internal: (d) => { H.renderInternal(d); return H.secBody('internal').innerHTML; },
+  server: (d) => { H.renderServer(d); return H.secBody('server').innerHTML; },
+  tracking: (d) => { H.renderStatus(d); return H.secBody('status').innerHTML; },
+  backTick: (d) => { answers = {'/hub/api/watchdog': {runs: d[0]}}; H.S.wd = null; H.showRun(d[1], d[2]);
+    return wait().then(() => el(d[2] ? '#backRunDetail' : '#runDetail').innerHTML); },
+  backList: (d) => { answers = {'/hub/api/watchdog': {runs: d[0]}}; H.S.wd = null; H.renderHistory(true, d[1]);
+    return wait().then(() => { const b = el(d[1] ? '#backList' : '#wdList'); return b._html || b._text; }); },
   internalTick: (d) => { H.renderInternal(d[0]); H.showInternalRun(d[1]); return el('#internalDetail').innerHTML; },
   checks: (d) => { answers = {'/hub/api/watchdog/run': d}; el('#runChecks').onclick(); return wait().then(() => el('#runMsg').innerHTML); },
 };
@@ -1209,7 +1216,7 @@ def test_creative_db_table_filters_and_the_row_that_opens_in_place(tmp_path):
 
 def test_internal_systems_panel_sits_under_tracking_health_and_loads_with_one_call():
     assert PAGE.index('id="sec-status"') < PAGE.index('id="sec-internal"') < PAGE.index('id="sec-quality"')
-    assert "Internal systems" in PAGE and "internal: ['internal']" in PAGE
+    assert "PC and office tools" in PAGE and "internal: ['internal']" in PAGE
     assert "internal: function () { return '/hub/api/internal-watchdog'; }" in PAGE
     assert "internal: renderInternal" in PAGE and "internal: 'runs'" in PAGE
     assert "closest('[data-irun]')" in PAGE and 'id="internalDetail"' in PAGE
@@ -1242,3 +1249,66 @@ def test_internal_systems_panel_never_shows_the_unchecked_as_fine(tmp_path):
     assert "Not reporting" in gone and "3 days ago" in gone
     assert "Not set up yet" in never and '<span class="light "' in never and "strip" not in never
     assert "Report at " in detail and "All good" in detail and "data-close-irun" in detail
+
+
+# --- the Back end section (Dec 23 2026) -----
+
+def test_the_back_end_section_sits_between_tracking_health_and_the_pc_tools():
+    assert PAGE.index('id="sec-status"') < PAGE.index('id="sec-server"') < PAGE.index('id="sec-internal"')
+    assert ("Inside the tracker: is every value sent to Meta the right one, and is the server healthy." in PAGE)
+    assert "overview: ['status', 'server']" in PAGE and "server: renderServer" in PAGE
+    assert "closest('[data-brun]')" in PAGE and 'id="backRunDetail"' in PAGE and 'id="backHistory"' in PAGE
+
+
+@needs_node
+def test_the_back_end_section_shows_red_amber_passing_and_cant_judge(tmp_path):
+    now = time.time()
+    checks = [{"id": "be_ip", "name": "Address", "status": "fail", "detail": "<b>0 of 10</b>"},
+              {"id": "be_fbc", "name": "Clicks", "status": "warn", "detail": "older"},
+              {"id": "be_value", "name": "Amount", "status": "ok", "detail": "fine"},
+              {"id": "be_jobs", "name": "Jobs", "status": "ok", "detail": "unknown", "blind": True},
+              {"id": "be_meta_view", "name": "Meta warnings", "status": "ok", "detail": "unread", "blind": True}]
+    back = {"level": "fail", "headline": "Something is broken", "reasons": ["<b>0 of 10</b>", "older"], "checks": checks,
+            "timeline": [{"at": now - 7200, "status": "none"}, {"at": now - 60, "status": "fail"}]}
+    ov = {"status": {"level": "ok", "headline": "All good", "reasons": [], "checks": [checks[2]], "timeline": [],
+                     "mode": "live", "backend": back}, "generated_at": now}
+    empty = {"status": {"level": "ok", "backend": {"level": "", "headline": "No data yet", "reasons": [],
+                                                   "checks": [], "timeline": []}}, "generated_at": now}
+    shown, tracking, nothing = _render(tmp_path, [["server", ov], ["tracking", ov], ["server", empty]], raw=True)
+    text = _text(html.unescape(shown))
+    assert "Something is broken" in text and "1 checks passing" in text                # blind ones don't count
+    assert "Can't judge yet: Jobs, Meta warnings" in text
+    assert "&lt;b&gt;0 of 10" in shown and "<b>0 of 10" not in shown
+    assert 'class="tick none"' in shown and "No data. Click or tap" in shown and 'data-brun=' in shown
+    assert "2 checks in 24 hours: 0 all good, 0 needed a look, 1 broken, 1 with no data" in shown
+    assert "All good" in _text(tracking) and "Address" not in tracking
+    assert "No data yet" in nothing and "tick ok" not in nothing and "These checks have not run yet." in nothing
+
+
+@needs_node
+def test_each_section_opens_and_lists_only_its_own_checks(tmp_path):
+    now = time.time()
+    runs = [{"at": now - 60, "status": "fail", "checks": [
+                {"id": "a", "name": "Pixel", "status": "ok", "detail": "fine"},
+                {"id": "be_ip", "name": "Address", "status": "fail", "detail": "wrong", "group": "backend"}]},
+            {"at": now - 4000, "status": "warn", "checks": [
+                {"id": "a", "name": "Pixel", "status": "warn", "detail": "quiet"}]}]
+    back, front, back_list, front_list, old = _render(tmp_path, [
+        ["backTick", [runs, str(now - 60), True]], ["backTick", [runs, str(now - 60), False]],
+        ["backList", [runs, True]], ["backList", [runs, False]], ["backTick", [runs, str(now - 4000), True]]])
+    assert "Something is broken" in back and "Address" in back and "Pixel" not in back
+    assert "All good" in front and "Pixel" in front and "Address" not in front
+    assert "Address: wrong" in back_list and "Pixel" not in back_list
+    assert "Pixel: quiet" in front_list and "Address" not in front_list
+    assert "No data" in old
+
+
+@needs_node
+def test_run_now_reports_both_and_the_tab_dot_shows_the_worse(tmp_path):
+    checks = [{"id": "a", "name": "A", "status": "ok", "detail": ""},
+              {"id": "b", "name": "B", "status": "fail", "detail": "", "group": "backend"}]
+    ov = {"store": {}, "status": {"level": "ok", "backend": {"level": "fail"}}}
+    said, header = _render(tmp_path, [["checks", {"status": "fail", "checks": checks}], ["header", ov]])
+    assert "Checks finished: Tracking: All good. Back end: Something is broken." in said
+    assert (header["dot"], header["title"]) == ("dot fail", "Tracking: Broken")
+

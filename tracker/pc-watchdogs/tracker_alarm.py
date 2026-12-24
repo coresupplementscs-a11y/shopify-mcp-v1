@@ -2,7 +2,8 @@
 
 Checks the Core HQ Meta tracker on Railway and pops a Windows notification only when something is wrong:
   1. /health does not answer 200 (tried twice, 60 s apart, so a deploy doesn't trip it)
-  2. the tracker's own watchdog has a failing check (pixel, Shopify webhook, orders, landing pages, Meta sends...)
+  2. the tracker's own watchdog has a failing check (pixel, Shopify webhook, orders, landing pages, Meta sends...),
+     the back-end checks included (a wrong value sent to Meta, the server, the database): "Back end: <check name>"
   3. the watchdog hasn't run for 30+ minutes (the tracker's background worker is stuck)
 The same problem is shown at most once an hour. Read-only: nothing on the tracker is changed.
 It also asks the tracker's Creative DB which ads were flagged since the last check (GET /hub/api/creative-db/new,
@@ -81,7 +82,8 @@ def problems() -> list[str]:
         out.append(f"Tracker's self-check hasn't run for {int(age)} min (background worker stuck).")
     for c in last.get("checks") or []:
         if c.get("status") == "fail":
-            out.append(f"{c.get('name') or c.get('id')}: {str(c.get('detail') or '')[:120]}")
+            part = "Back end: " if c.get("group") == "backend" else ""
+            out.append(f"{part}{c.get('name') or c.get('id')}: {str(c.get('detail') or '')[:120]}")
     return out + mine
 
 
