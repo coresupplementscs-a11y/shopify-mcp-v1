@@ -637,12 +637,13 @@ def meta_check(fn=bc.be_meta_counts) -> dict:
     return asyncio.run(fn(time.time()))
 
 
-@pytest.mark.parametrize("theirs, status", [(100, "ok"), (92, "ok"), (85, "warn"), (60, "fail"), (0, "fail")])
+@pytest.mark.parametrize("theirs, status", [(100, "ok"), (92, "ok"), (85, "warn"), (60, "fail"), (0, "fail"), (140, "ok")])
 def test_meta_counts_are_compared_with_ours(monkeypatch, theirs, status):
     at = yesterdays()
     seen = graph(monkeypatch, lambda r: stats(at, PageView=theirs, Other=5))
     c = meta_check()
     assert c["status"] == status and not c.get("blind")
+    assert ("another sender" in c["detail"]) == (theirs == 140)      # more than we sent is said, never a fault
     r = seen[0]
     assert r.method == "GET" and r.url.path.endswith(f"/{MAIN}/stats")
     assert r.url.params["aggregation"] == "event" and r.url.params["event_source"] == "SERVER_ONLY"

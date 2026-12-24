@@ -1254,9 +1254,17 @@ def yesterday(now: float) -> tuple[int, int, str]:
 def _ours(start: int, end: int) -> dict[str, int]:
     conn = _connect()
     try:
-        return {r[0]: r[1] for r in conn.execute(
+        out = {r[0]: r[1] for r in conn.execute(
             "SELECT event_name, COUNT(*) FROM events WHERE pixel_id=? AND created_at>=? AND created_at<? "
             "AND status='sent' AND source<>'test' GROUP BY event_name", (config.META_PIXEL_ID, start, end))}
+        try:        # the second store's events go to the same dataset through this server (evoria.send)
+            for name, n in conn.execute(
+                    "SELECT event_name, COUNT(*) FROM evoria_events WHERE created_at>=? AND created_at<? "
+                    "AND status='sent' AND test=0 GROUP BY event_name", (start, end)):
+                out[name] = out.get(name, 0) + n
+        except sqlite3.OperationalError:
+            pass                                    # a database from before that table
+        return out
     finally:
         conn.close()
 
@@ -1337,17 +1345,24 @@ async def be_meta_counts(now: float) -> dict:
         theirs = meta_counts(rows, start, end)
         if not theirs:
             return blind("be_meta_counts", f"Meta returned no numbers for {label}.")
-        bad, fail = [], False
+        # Only events Meta is SHORT of are a fault. More than we sent means another sender also posts
+        # to this dataset (a second store's checkout, Shopify's own channel): said, never held against us.
+        bad, extra, fail = [], [], False
         for name, n in sorted(ours.items(), key=lambda kv: -kv[1]):
             got = theirs.get(name, 0)
-            gap = abs(got - n)
-            if gap >= 3 and gap / n > 0.10:
+            short = n - got
+            if short >= 3 and short / n > 0.10:
                 bad.append(f"{name}: we sent {n:,}, Meta counted {got:,}")
-                fail = fail or (gap >= 5 and gap / n > 0.30)
+                fail = fail or (short >= 5 and short / n > 0.30)
+            elif -short >= 3 and -short / n > 0.10:
+                extra.append(f"{name} {-short:,}")
+        more = (f" Meta also counted more than we sent ({', '.join(extra[:4])}): another sender posts to this "
+                "dataset too.") if extra else ""
         if bad:
-            return result("be_meta_counts", "fail" if fail else "warn", f"On {label} (UTC): " + "; ".join(bad[:5]) + ".")
-        return result("be_meta_counts", "ok", f"On {label} (UTC) Meta counted {sum(theirs.get(k, 0) for k in ours):,} "
-                      f"server events against our {sum(ours.values()):,}, every event within 10%.")
+            return result("be_meta_counts", "fail" if fail else "warn",
+                          f"On {label} (UTC): " + "; ".join(bad[:5]) + "." + more)
+        return result("be_meta_counts", "ok", f"On {label} (UTC) Meta counted every kind of event we sent "
+                      f"({sum(ours.values()):,} sent), none short by over 10%." + more)
 
     return await _cached_meta(("counts", db.DB_PATH, start), now, make)
 
