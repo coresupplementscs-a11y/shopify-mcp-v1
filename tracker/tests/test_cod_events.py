@@ -80,6 +80,32 @@ def test_a_checkout_with_no_open_event_gets_the_stand_in_add_to_cart_before_it(c
     assert meta.events[0]["event_id"].startswith("atc_checkout_")
 
 
+@pytest.mark.parametrize("together", [True, False])
+def test_a_tap_whose_checkout_lands_before_its_add_to_cart_is_one_add_to_cart(client, meta, together):
+    # Dec 23 2026: two shoppers' form reported both in the same instant; Meta got the stand-in and the real one.
+    cod(client, "core_cod_form_submitted", cid="iq-6")
+    if not together:
+        run_pending(client)
+    cod(client, "core_cod_form_opened", cid="iq-6")
+    run_pending(client)
+    assert sorted(names(meta)) == ["AddToCart", "InitiateCheckout"]
+
+
+def test_a_stand_in_that_never_arrived_leaves_the_browsers_own_add_to_cart_free_to_go(client, meta, monkeypatch):
+    real = tracking.meta_capi.send_event
+
+    async def refuse_the_stand_in(event, **kw):
+        if str(event.get("event_id")).startswith("atc_checkout_"):
+            raise tracking.meta_capi.MetaError("refused")
+        return await real(event, **kw)
+    monkeypatch.setattr(tracking.meta_capi, "send_event", refuse_the_stand_in)
+    cod(client, "core_cod_form_submitted", cid="iq-7")
+    run_pending(client)
+    cod(client, "core_cod_form_opened", cid="iq-7")
+    run_pending(client)
+    assert sorted(names(meta)) == ["AddToCart", "InitiateCheckout"]
+
+
 def test_a_cod_checkout_means_no_extra_express_checkout_before_the_purchase(client, meta):
     cod(client, "core_cod_form_opened", cid="iq-3")
     cod(client, "core_cod_form_submitted", cid="iq-3")

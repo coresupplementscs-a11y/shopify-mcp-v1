@@ -1424,9 +1424,13 @@ async def send_stand_in_add_to_cart(checkout_event: dict, client_id: str, hold: 
     atc = stand_in_add_to_cart(checkout_event, token)
     if not atc:
         return False
+    if hold and db.event_held_or_sent("AddToCart", atc["event_id"]):
+        return False
+    if client_id:
+        # Taken before the send (no await since the check): on the cash-on-delivery form the tap reports its add to
+        # cart and its checkout in the same instant, and the browser's own, landing second, went to Meta too.
+        _claims[(db.DB_PATH, "AddToCart", str(client_id))] = time.time()
     if hold:
-        if db.event_held_or_sent("AddToCart", atc["event_id"]):
-            return False
         db.record_event("AddToCart", atc["event_id"], "pixel", "held", atc, client_id=client_id)
         return True
     sent = False
@@ -1440,6 +1444,8 @@ async def send_stand_in_add_to_cart(checkout_event: dict, client_id: str, hold: 
             pass                                  # recorded as failed; the checkout goes out regardless
         except Exception:
             log.exception("stand-in add to cart send to %s crashed", pixel["pixel_id"])
+    if not sent:
+        release_claim(atc, client_id)             # nothing arrived: the browser's own add to cart may go
     return sent
 
 
