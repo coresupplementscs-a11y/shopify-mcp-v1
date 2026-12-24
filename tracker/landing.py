@@ -98,15 +98,16 @@ def _cart_data(p: dict) -> dict:
 
 
 def _fbc(p: dict, url: str, now: float) -> str:
-    """The browser's _fbc cookie, else one made from the page link's fbclid;
-    never a stand-in or the Facebook browser's link tag."""
+    """The page link's click is the truth about this visit, as on the store side
+    (tracking.ingest_pixel_event): the _fbc cookie may still hold an older one (Dec 23 2026: 1 in 10
+    landing events with a link click sent the previous click). The cookie stays when it holds that
+    very click (it has the time first seen) or the link carries none. Never a stand-in or the
+    Facebook browser's link tag."""
     cookie = attribution.real_fbc(p.get("fbc"))       # never cut
-    if cookie:
-        return cookie
     click = attribution.fbclid_of(url)
-    if click and not attribution.stand_in(click) and not attribution.link_tag(click):
-        return attribution.make_fbc(click, now)
-    return ""
+    if not click or attribution.stand_in(click) or attribution.link_tag(click):
+        return cookie
+    return cookie if cookie.split(".", 3)[-1] == click else attribution.make_fbc(click, now)
 
 
 def build_event(p: dict, ip: str, user_agent: str, now: Optional[float] = None) -> Optional[dict]:

@@ -3,6 +3,8 @@ sends the server copy to Core Club with the browser's event id."""
 import json
 import time
 
+import pytest
+
 import landing
 from test_tracker import client, fresh_db, meta, run_pending  # noqa: F401  (fixtures)
 
@@ -53,12 +55,45 @@ def test_the_landing_page_and_the_store_share_one_identity(client, meta):
     assert again["landing_fbp"] == lfbp
 
 
-def test_the_cookie_click_wins_and_link_tags_never_go(client, meta):
-    post(client, fbc="fb.1.1791179139300.IwRealClick" + "y" * 50)
+def test_a_link_without_a_click_keeps_the_cookies_and_link_tags_never_go(client, meta):
+    post(client, url="https://fertilityinmen.netlify.app/", fbc="fb.1.1791179139300.IwRealClick" + "y" * 50)
     post(client, url="https://fertilityinmen.netlify.app/?fbclid=fbY2xjawUwwcxyWJ0")
     run_pending(client)
     assert meta.events[0]["user_data"]["fbc"] == "fb.1.1791179139300.IwRealClick" + "y" * 50
     assert "fbc" not in meta.events[1]["user_data"]
+
+
+# --- the page link's click against the cookie's (Dec 23 2026: the landing side agrees with the store side) ---
+
+OLD_COOKIE = "fb.1.1791179139300.IwOldClick" + "p" * 50
+NEW_CLICK = "IwNewClick" + "n" * 50
+
+
+def built(link: str, cookie: str, now: float = 1791300000.0) -> str:
+    url = "https://fertilityinmen.netlify.app/" + (f"?utm_source=facebook&fbclid={link}" if link else "")
+    event = landing.build_event({"name": "PageView", "id": "p1", "url": url, "fbc": cookie}, "203.0.113.9", "UA", now)
+    return event["user_data"].get("fbc", "")
+
+
+def test_a_newer_click_in_the_link_replaces_the_cookies_older_one():
+    assert built(NEW_CLICK, OLD_COOKIE) == f"fb.1.1791300000000.{NEW_CLICK}"
+    assert built(NEW_CLICK, "") == f"fb.1.1791300000000.{NEW_CLICK}"
+
+
+def test_the_same_click_in_both_keeps_the_cookie_and_its_time():
+    cookie = f"fb.1.1791179139300.{NEW_CLICK}"
+    assert built(NEW_CLICK, cookie) == cookie
+
+
+@pytest.mark.parametrize("other", [NEW_CLICK.lower(), NEW_CLICK[:-3], NEW_CLICK + "z", "x.y." + NEW_CLICK])
+def test_the_click_is_compared_whole_and_with_its_capitals(other):
+    assert built(NEW_CLICK, f"fb.1.1791179139300.{other}") == f"fb.1.1791300000000.{NEW_CLICK}"
+
+
+@pytest.mark.parametrize("link", ["", "fbclid", "{{fbclid}}", "fbY2xjawUwwcxyWJ0", "short"])
+def test_a_link_with_no_real_click_keeps_the_cookie(link):
+    assert built(link, OLD_COOKIE) == OLD_COOKIE
+    assert built(link, "") == ""
 
 
 def test_quiz_complete_carries_nothing_but_its_name(client, meta):
@@ -330,8 +365,9 @@ def test_stand_ins_link_tags_organic_clicks_and_bad_times_are_not_remembered(cli
     post(client, name="PageView", id="PV_org", url=f"https://fertilityinmen.netlify.app/?fbclid={organic}", fbc=fbc_at(120, click=organic))
     future = f"fb.1.{int((time.time() + 600) * 1000)}.IwAR" + "f" * 60
     ancient = f"fb.1.{int((time.time() - 91 * 86400) * 1000)}.IwAR" + "a" * 60
-    post(client, name="PageView", id="PV_fut", url=PAGE, fbc=future)
-    post(client, name="PageView", id="PV_old", url=PAGE, fbc=ancient)
+    same = "https://fertilityinmen.netlify.app/?fbclid="                 # the link names the cookie's own click
+    post(client, name="PageView", id="PV_fut", url=same + future.split(".", 3)[3], fbc=future)
+    post(client, name="PageView", id="PV_old", url=same + ancient.split(".", 3)[3], fbc=ancient)
     post(client, name="PageView", id="PV_test", url=LAND + "&jump=3", fbc=fbc_at(120))      # a test copy
     post(client, name="PageView", id="PV_bot", url=LAND, fbc=fbc_at(120), wd=True)           # a crawler
     run_pending(client)

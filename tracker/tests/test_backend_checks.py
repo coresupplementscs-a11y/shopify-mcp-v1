@@ -1138,3 +1138,26 @@ def test_a_standing_back_end_red_does_not_silence_a_tracking_failure(monkeypatch
         asyncio.run(watchdog._alert_newly_red(checks, "ok"))
     assert [k for k, _ in alerts] == ["watchdog_backend", "watchdog"]
     assert alerts[0][1] == "Watchdog: Back end: Address: d" and alerts[1][1] == "Watchdog: Pixel: d"
+
+
+def test_events_built_by_the_landing_code_send_no_older_click():
+    """A returning visitor: the cookie still holds the last click, the page link names the new one."""
+    import landing as pages
+    old = fbc("IwOldClick000000000000000", ago=70000)
+
+    def stored(make_fbc) -> None:
+        for i in range(30):
+            v = f"fb.1.1790000000000.{next(_ids)}"
+            url = f"{STORE}/?fbclid={CLICK}{i}"
+            p = {"name": "PageView", "id": f"lp-{v}", "url": url, "fbc": old, "fbp": v}
+            sent = make_fbc(p, url)
+            browse(source="landing", cid=v, fbp=v, url=url, fbc=sent)
+
+    stored(lambda p, url: p["fbc"])                                  # the rule before: the cookie first
+    c = check("be_fbc")
+    assert c["status"] == "fail" and "30 of 30 landing page events sent an older ad click" in c["detail"]
+    with db._lock:
+        db._c().execute("DELETE FROM events")
+    stored(lambda p, url: pages.build_event(p, "203.0.113.9", IPHONE)["user_data"]["fbc"])
+    c = check("be_fbc")
+    assert judged(c) == ("ok", False) and "30 of 30 click IDs" in c["detail"] and "older" not in c["detail"]
