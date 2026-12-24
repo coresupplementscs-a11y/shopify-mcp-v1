@@ -657,6 +657,54 @@ def test_meta_counts_go_blind_when_meta_cannot_be_read(monkeypatch, answer):
     assert judged(meta_check()) == ("ok", True)
 
 
+def refusal(message="(#100) Missing Permission", code=100):
+    return httpx.Response(400, json={"error": {"message": message, "code": code}})
+
+
+def by_token(monkeypatch, events, ads):
+    """Meta answering each of the two tokens differently; returns the bearer of every call."""
+    monkeypatch.setattr(config, "META_ADS_TOKEN", "ads-secret")
+    seen = graph(monkeypatch, lambda r: ads if r.headers["authorization"] == "Bearer ads-secret" else events)
+    return lambda: [r.headers["authorization"].split()[1] for r in seen]
+
+
+@pytest.mark.parametrize("message, code", [("(#100) Missing Permission", 100), ("(#200) Permissions error", 200),
+                                           ("(#10) Not allowed", 10)])
+def test_meta_counts_fall_back_to_the_ads_token_when_the_first_is_refused(monkeypatch, message, code):
+    at = yesterdays()
+    asked = by_token(monkeypatch, refusal(message, code), stats(at, PageView=60))
+    c = meta_check()
+    assert c["status"] == "fail" and not c.get("blind") and "Meta counted 60" in c["detail"]     # judged
+    assert asked() == ["test-token", "ads-secret"]
+
+
+def test_meta_counts_say_both_tokens_were_tried_and_show_neither(monkeypatch):
+    yesterdays()
+    asked = by_token(monkeypatch, refusal("(#100) Missing Permission for test-token"),
+                     refusal("(#200) ads-secret EAAGabc123def456 lacks permission", 200))
+    c = meta_check()
+    assert judged(c) == ("ok", True) and asked() == ["test-token", "ads-secret"]
+    assert "tried both tokens" in c["detail"] and "META_ADS_TOKEN: (#200)" in c["detail"]
+    assert not any(t in c["detail"] for t in ("test-token", "ads-secret", "EAAG"))
+
+
+def test_meta_counts_say_there_is_only_one_token(monkeypatch):
+    yesterdays()
+    monkeypatch.setattr(config, "META_ADS_TOKEN", "")
+    seen = graph(monkeypatch, lambda r: refusal())
+    c = meta_check()
+    assert judged(c) == ("ok", True) and len(seen) == 1
+    assert "Missing Permission" in c["detail"] and "no separate META_ADS_TOKEN" in c["detail"]
+
+
+def test_meta_counts_keep_the_ads_token_out_of_it_for_other_errors(monkeypatch):
+    yesterdays()
+    asked = by_token(monkeypatch, refusal("(#4) Application request limit reached", 4), {"data": []})
+    c = meta_check()
+    assert judged(c) == ("ok", True) and "request limit" in c["detail"]
+    assert asked() == ["test-token"]
+
+
 def test_meta_counts_are_asked_once_in_hours(monkeypatch):
     at = yesterdays()
     seen = graph(monkeypatch, lambda r: stats(at, PageView=100))

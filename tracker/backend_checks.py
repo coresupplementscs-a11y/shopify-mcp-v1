@@ -1280,6 +1280,40 @@ def meta_counts(rows: list, start: int, end: int) -> dict[str, int]:
     return out
 
 
+def _refused_for_permission(e: meta_ads.MetaReadError) -> bool:
+    """Meta saying this token may not read that: not a rate limit, a bad request or a dead line."""
+    code = e.code
+    return code in (3, 10) or (isinstance(code, int) and 200 <= code < 300) or "permission" in str(e).lower()
+
+
+def _no_token(e: Exception) -> str:
+    """Meta's error text for the page: never a token, whole or in part."""
+    text = str(e)
+    for token in (config.META_ACCESS_TOKEN, config.META_ADS_TOKEN):
+        if token:
+            text = text.replace(token, "[token]")
+    return scrub(re.sub(r"EAA[A-Za-z0-9]{6,}", "[token]", text), 90)
+
+
+async def _pixel_stats(params: dict) -> tuple[list, str]:
+    """GET /{pixel}/stats with the events token and, refused for permission, again with the token ad
+    spend is read with (META_ADS_TOKEN). Returns (rows, "") or ([], why neither could read)."""
+    path = f"{config.META_PIXEL_ID}/stats"
+    try:
+        return await meta_ads._paged(path, params, config.META_ACCESS_TOKEN), ""
+    except meta_ads.MetaReadError as first:
+        other = meta_ads.ads_token()
+        if not _refused_for_permission(first):
+            return [], _no_token(first)
+        if other == config.META_ACCESS_TOKEN:
+            return [], f"{_no_token(first)} Tried META_ACCESS_TOKEN only: there is no separate META_ADS_TOKEN."
+        try:
+            return await meta_ads._paged(path, params, other), ""
+        except meta_ads.MetaReadError as second:
+            return [], (f"tried both tokens. META_ACCESS_TOKEN: {_no_token(first)}; "
+                        f"META_ADS_TOKEN: {_no_token(second)}")
+
+
 async def be_meta_counts(now: float) -> dict:
     """Our accepted count per event for yesterday against Meta's count of server events for the pixel
     (GET /{pixel}/stats, aggregation=event, event_source=SERVER_ONLY; Meta keeps 7 days)."""
@@ -1291,12 +1325,10 @@ async def be_meta_counts(now: float) -> dict:
         ours = await asyncio.to_thread(_ours, start, end)
         if not ours:
             return blind("be_meta_counts", f"Nothing sent on {label} (UTC) to compare.")
-        try:
-            rows = await meta_ads._paged(f"{config.META_PIXEL_ID}/stats", {
-                "aggregation": "event", "event_source": "SERVER_ONLY", "start_time": start, "end_time": end,
-            }, config.META_ACCESS_TOKEN)
-        except meta_ads.MetaReadError as e:
-            return blind("be_meta_counts", f"Couldn't read Meta's numbers: {scrub(e, 120)}")
+        rows, why = await _pixel_stats({"aggregation": "event", "event_source": "SERVER_ONLY",
+                                        "start_time": start, "end_time": end})
+        if why:
+            return blind("be_meta_counts", f"Couldn't read Meta's numbers: {why}")
         theirs = meta_counts(rows, start, end)
         if not theirs:
             return blind("be_meta_counts", f"Meta returned no numbers for {label}.")
