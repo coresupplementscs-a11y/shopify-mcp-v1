@@ -708,6 +708,8 @@ FBC = re.compile(r"fb\.[012]\.(\d{13})\.(.+)", re.S)
 FBC_MAX_AGE = 90 * DAY
 STALE_WARN = 0.005                   # landing events sending an older click than their own page address names
 STALE_FAIL = 0.25
+LANDING_CLICK_FIX_AT = 1798075286 + 900     # Dec 23 2026: from here on landing pages send the link's click
+#                                             (landing._fbc); what was sent before is not held against its page
 
 
 _FBCLID = re.compile(r"[?&]fbclid=([^&#]*)")
@@ -766,7 +768,7 @@ def _landing_clicks(data: Data, rows: list[dict]) -> dict[str, set]:
     return clicks
 
 
-def be_fbc(data: Data) -> dict:
+def be_fbc(data: Data, gate: bool = True) -> dict:
     rows = [r for r in data.events if r["user"].get("fbc")]
     if not rows:
         return blind("be_fbc", f"No event with an ad click in the last {EVENTS_HOURS} h.")
@@ -786,8 +788,11 @@ def be_fbc(data: Data) -> dict:
         # A landing page's event comes straight from the page whose address names the newest click.
         # (A store page can rightly keep a newer click than an old tab's address, so not there.)
         here = _click_of(r["event"].get("event_source_url")) if r["source"] == "landing" else ""
-        if here and (attribution.stand_in(here) or attribution.link_tag(here)):
-            here = ""
+        if here and (attribution.stand_in(here) or attribution.link_tag(here)
+                     or attribution.organic_fbclid(r["event"].get("event_source_url"))):
+            here = ""                               # an organic link's click rightly leaves an ad's click in place
+        if here and gate and r["created_at"] < LANDING_CLICK_FIX_AT:
+            continue                                # sent under the old rule (the cookie's click first)
         mine = r["clicks"] | ({here} if here else set())      # a visitor with no browser ID has only this page
         if not mine:
             continue                                # no landing address of this visitor left to compare
@@ -1439,7 +1444,7 @@ def data_checks(now: float, gate: bool = True) -> list[dict]:
         for cid in DATA_CHECKS:
             try:
                 fn = globals()[cid]
-                out.append(fn(data, gate) if cid == "be_ip" else fn(data))
+                out.append(fn(data, gate) if cid in ("be_ip", "be_fbc") else fn(data))
             except Exception as e:
                 out.append(crashed(cid, e))
     finally:

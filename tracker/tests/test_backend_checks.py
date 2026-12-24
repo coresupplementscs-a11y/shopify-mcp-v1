@@ -40,6 +40,7 @@ def settings(monkeypatch):
     monkeypatch.setattr(config, "ON_RAILWAY", False)
     monkeypatch.setattr(config, "EXTRA_PIXELS", [])
     monkeypatch.setattr(watchdog, "ADDRESS_FIX_AT", 0)
+    monkeypatch.setattr(bc, "LANDING_CLICK_FIX_AT", 0)
 
 
 def iso(ago: float = 600) -> str:
@@ -1188,7 +1189,7 @@ def test_a_standing_back_end_red_does_not_silence_a_tracking_failure(monkeypatch
     assert alerts[0][1] == "Watchdog: Back end: Address: d" and alerts[1][1] == "Watchdog: Pixel: d"
 
 
-def test_events_built_by_the_landing_code_send_no_older_click():
+def test_events_built_by_the_landing_code_send_no_older_click(monkeypatch):
     """A returning visitor: the cookie still holds the last click, the page link names the new one."""
     import landing as pages
     old = fbc("IwOldClick000000000000000", ago=70000)
@@ -1204,6 +1205,9 @@ def test_events_built_by_the_landing_code_send_no_older_click():
     stored(lambda p, url: p["fbc"])                                  # the rule before: the cookie first
     c = check("be_fbc")
     assert c["status"] == "fail" and "30 of 30 landing page events sent an older ad click" in c["detail"]
+    monkeypatch.setattr(bc, "LANDING_CLICK_FIX_AT", time.time() + 60)     # sent before the fix: not judged
+    assert "older" not in check("be_fbc")["detail"]
+    monkeypatch.setattr(bc, "LANDING_CLICK_FIX_AT", 0)
     with db._lock:
         db._c().execute("DELETE FROM events")
     stored(lambda p, url: pages.build_event(p, "203.0.113.9", IPHONE)["user_data"]["fbc"])

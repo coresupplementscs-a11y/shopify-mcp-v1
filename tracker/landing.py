@@ -107,6 +107,8 @@ def _fbc(p: dict, url: str, now: float) -> str:
     click = attribution.fbclid_of(url)
     if not click or attribution.stand_in(click) or attribution.link_tag(click):
         return cookie
+    if cookie and attribution.organic_fbclid(url):
+        return cookie                   # an organic link (Instagram's bio link) never replaces an ad's click
     return cookie if cookie.split(".", 3)[-1] == click else attribution.make_fbc(click, now)
 
 

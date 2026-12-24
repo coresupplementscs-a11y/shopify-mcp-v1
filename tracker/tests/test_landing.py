@@ -96,6 +96,16 @@ def test_a_link_with_no_real_click_keeps_the_cookie(link):
     assert built(link, "") == ""
 
 
+def test_an_organic_links_click_never_replaces_an_ads_click():
+    def organic(cookie: str) -> str:
+        url = f"https://fertilityinmen.netlify.app/?utm_source=ig&utm_medium=social&utm_content=link_in_bio&fbclid={NEW_CLICK}"
+        event = landing.build_event({"name": "PageView", "id": "p1", "url": url, "fbc": cookie}, "203.0.113.9", "UA",
+                                    1791300000.0)
+        return event["user_data"].get("fbc", "")
+    assert organic(OLD_COOKIE) == OLD_COOKIE                            # the ad's click stays
+    assert organic("") == f"fb.1.1791300000000.{NEW_CLICK}"             # no ad click to keep: the link's own
+
+
 def test_quiz_complete_carries_nothing_but_its_name(client, meta):
     post(client, name="QuizComplete", status="RUNNING ON EMPTY", content_name="LOW DRIVE", percent=80,
          url="https://spermfuel-quiz.netlify.app/?qs=abc")
