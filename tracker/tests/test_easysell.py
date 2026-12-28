@@ -24,7 +24,7 @@ AD_URL = PAGE + "?" + urlencode(AD)
 IP = "152.233.13.166"
 UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_3 like Mac OS X) Instagram 459.1.0.33.64"
 FBP = "fb.1.1797717251066.700116804"
-CLICK_AT = 1797717252.262
+CLICK_AT = time.time() - 120                   # never a fixed date: a click older than 7 days gets no sale
 
 
 def easysell_order(oid=19149451690299, url=AD_URL, ip=IP, extra=None, **over):

@@ -2810,10 +2810,13 @@ async def api_account(request: Request) -> dict:
 # campaign_from_id is one starting id or a tuple of them (one per ad account): a campaign counts for the line when its id has the same last 4 digits as a starting id and is >= it.
 # Dec 23 2026 (Marwan: 'dont see my core operations campaign here'): Core Operations (act_1121302387595509) is the Untamed Hunter account; its ids don't share an ending, so the main line owns every campaign in that account by account id.
 LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline", "untamed"),
-                    "campaign_accounts": ("1121302387595509",),
+                    "campaign_accounts": ("1121302387595509", *config.NEW_AD_ACCOUNT_IDS),
                     "campaign_from_id": ("120251183489780610", "120255346374090769"),
                     "product_ids": ("15467646189821", "15557396955389", "15570965037309"),
-                    "handles": ("bloodline-ancestral-fertility", "spermfuel-loads", "untamed-hunter")}}
+                    # Dec 28 2026: UroControl, Glycolic Body Stick. The line's sales too, but each its own product in Product ROAS.
+                    "own_product_ids": ("15640176132349", "15640867340541"),
+                    "handles": ("bloodline-ancestral-fertility", "spermfuel-loads", "untamed-hunter",
+                                "urocontrol", "smooth-even-glycolic-body-stick")}}
 REST_LINE = "archive"
 DEFAULT_LINE = "organs"
 
@@ -2842,7 +2845,7 @@ def _line_of_campaign(name: Any, campaign_id: Any = "", account_id: Any = "") ->
 def _line_of_order(order: dict) -> str:
     items = [i for i in order.get("line_items") or [] if isinstance(i, dict)]
     for k, v in LINES.items():
-        if any(str(i.get("product_id") or "") in v["product_ids"]
+        if any(str(i.get("product_id") or "") in (*v["product_ids"], *v.get("own_product_ids", ()))
                or any(h in str(i.get("handle") or i.get("product_handle") or "") for h in v["handles"])
                for i in items):
             return k

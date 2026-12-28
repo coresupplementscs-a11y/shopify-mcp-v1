@@ -5320,3 +5320,10 @@ def test_ad_spend_says_which_side_failed_instead_of_breaking(client, monkeypatch
                                    "?from=2026-13-01&to=2026-12-23", "?from=2026-12-23&to=2026-12-01"])
 def test_ad_spend_wants_two_days(client, query):
     assert client.get("/hub/api/internal/ad-spend" + query, headers=API).status_code == 400
+
+
+def test_the_new_ad_accounts_and_products_are_the_main_line():
+    # Dec 28 2026: sweater and the other new accounts, UroControl and the Glycolic Body Stick.
+    assert hub._line_of_campaign("Bladder WW", "120254533266700246", "1109873657920805") == "organs"
+    for pid in ("15640176132349", "15640867340541"):
+        assert hub._line_of_order({"line_items": [{"product_id": int(pid)}]}) == "organs"

@@ -211,7 +211,11 @@ ACCOUNT_TAB_ID = _env("ACCOUNT_TAB_ID", "1537379363921450").removeprefix("act_")
 # purchase values in each ad account's currency (Core Supplements 2 is CAD); meta_ads converts them to this.
 STORE_CURRENCY = (_env("STORE_CURRENCY", "USD") or "USD").strip().upper()
 ACCOUNT_TAB_NAME = _env("ACCOUNT_TAB_NAME", "leggings")
+# (Dec 28 2026) Marwan moved the new products to the Vert calm business: sweater, its Core Supplements and Core Supplements 2,
+# plus Core Operations 2 and 3. Read along with whatever META_AD_ACCOUNT_IDS lists.
+NEW_AD_ACCOUNT_IDS = ("1109873657920805", "1723363926111959", "1184082194010245", "2648540695665766", "1032193329326341")
 if META_AD_ACCOUNT_IDS:
+    META_AD_ACCOUNT_IDS += [a for a in NEW_AD_ACCOUNT_IDS if a not in META_AD_ACCOUNT_IDS]
     if MAIN_AD_ACCOUNT_ID and MAIN_AD_ACCOUNT_ID not in META_AD_ACCOUNT_IDS:
         META_AD_ACCOUNT_IDS.insert(0, MAIN_AD_ACCOUNT_ID)
     META_AD_ACCOUNT_IDS[:] = [a for a in META_AD_ACCOUNT_IDS if a != ACCOUNT_TAB_ID] or META_AD_ACCOUNT_IDS
