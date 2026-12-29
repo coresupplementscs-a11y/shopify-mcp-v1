@@ -7,8 +7,9 @@ them MRR) never count as ad sales. Profit belongs to the owner's P&L app: the
 top section shows the P&L's own numbers, read through /hub/api/pnl.
 
   GET  /hub                      the page (login form until signed in)
-  POST /hub/login                ADMIN_TOKEN -> session cookie
+  POST /hub/login                ADMIN_TOKEN -> owner cookie; the partner key -> view-only cookie
   GET  /hub/logout
+  GET  /hub/api/whoami           {"role": "owner" | "partner"}
   GET  /hub/api/pnl              the P&L app's numbers for a range (pnl.py)
   GET  /hub/api/overview         status, cards, 7-day series, match quality
   GET  /hub/api/orders           orders in the range and how each was tracked
@@ -31,6 +32,9 @@ top section shows the P&L's own numbers, read through /hub/api/pnl.
   GET  /hub/api/proposals        fixes the watchdog suggests, waiting for a yes
   POST /hub/api/proposals/{id}/approve   do it
   POST /hub/api/proposals/{id}/dismiss   don't
+
+A partner (view only) can open the page and every GET above; every POST and
+the CSV export are the owner's alone.
 
 Which ad got a sale is the tracker's stored decision (attribution.resolve,
 the same one the Purchase sent to Meta carried). An order without one (placed
@@ -82,6 +86,9 @@ PAGE_HEADERS = {**NO_STORE, "X-Frame-Options": "DENY", "Referrer-Policy": "no-re
 LOGIN_FAILURES_ALLOWED = 20
 LOGIN_FAILURE_WINDOW = 600
 MAX_FORM_BYTES = 4096
+# Bump to sign the view-only partner out and issue a new key. Changing ADMIN_TOKEN changes the key too.
+PARTNER_KEY_VERSION = b"v1"
+VIEW_ONLY = "View only: this login can look but not change anything."
 
 RANGES = {                      # key: (label, days back from today, days in range)
     "today": ("Today", 0, 1),
@@ -140,19 +147,45 @@ def _session_value() -> str:
     return hmac.new(config.ADMIN_TOKEN.encode(), b"hub-session-v1", hashlib.sha256).hexdigest()
 
 
+def _partner_key() -> str:
+    """What the view-only partner types into the login form, derived from ADMIN_TOKEN."""
+    return hmac.new(config.ADMIN_TOKEN.encode(), b"hub-partner-key-" + PARTNER_KEY_VERSION,
+                    hashlib.sha256).hexdigest()
+
+
+def _partner_session_value() -> str:
+    """The partner's cookie: not the key itself, and never the owner's value."""
+    return hmac.new(config.ADMIN_TOKEN.encode(), b"hub-partner-session-" + PARTNER_KEY_VERSION,
+                    hashlib.sha256).hexdigest()
+
+
 def _same(a: str, b: str) -> bool:
     # Bytes, so a non-ASCII guess is a plain mismatch instead of a TypeError.
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-def _authed(request: Request) -> bool:
+def _role(request: Request) -> str:
+    """"owner", "partner" (view only) or "" (not signed in)."""
     if not config.ADMIN_TOKEN:
-        return False
+        return ""
     cookie = request.cookies.get(COOKIE, "")
     if cookie and _same(cookie, _session_value()):
-        return True
+        return "owner"
     auth = request.headers.get("authorization", "")
-    return auth.lower().startswith("bearer ") and _same(auth[7:].strip(), config.ADMIN_TOKEN)
+    if auth.lower().startswith("bearer ") and _same(auth[7:].strip(), config.ADMIN_TOKEN):
+        return "owner"
+    if cookie and _same(cookie, _partner_session_value()):
+        return "partner"
+    return ""
+
+
+def _authed(request: Request) -> bool:
+    """The owner only: whatever changes something or holds customer details."""
+    return _role(request) == "owner"
+
+
+def _can_view(request: Request) -> bool:
+    return _role(request) in ("owner", "partner")
 
 
 def _caller(request: Request) -> str:
@@ -196,7 +229,7 @@ def _login_page(message: str = "", status: int = 200) -> HTMLResponse:
 
 
 async def page(request: Request) -> Response:
-    if not _authed(request):
+    if not _can_view(request):
         return _login_page()
     from hub_page import HUB_HTML
     return HTMLResponse(HUB_HTML, headers=PAGE_HEADERS)
@@ -223,13 +256,15 @@ async def login(request: Request) -> Response:
     token = ""
     if body is not None:
         token = (parse_qs(body.decode("utf-8", "replace")).get("token") or [""])[0].strip()
-    if not (token and _same(token, config.ADMIN_TOKEN)):
+    owner = bool(token) and _same(token, config.ADMIN_TOKEN)
+    if not (owner or (token and _same(token, _partner_key()))):
         _login_failures.setdefault(ip, []).append(time.time())
         log.warning("Hub login failed")
         return _login_page("That token didn't match. Check ADMIN_TOKEN in Railway and try again.", 401)
     _login_failures.pop(ip, None)
     resp = RedirectResponse("/hub", status_code=303, headers=NO_STORE)
-    resp.set_cookie(COOKIE, _session_value(), max_age=COOKIE_MAX_AGE, path="/hub", httponly=True,
+    value = _session_value() if owner else _partner_session_value()
+    resp.set_cookie(COOKIE, value, max_age=COOKIE_MAX_AGE, path="/hub", httponly=True,
                     samesite="strict", secure=_secure(request))
     return resp
 
@@ -245,11 +280,14 @@ def _json(data: dict, status: int = 200) -> JSONResponse:
 
 
 def _api(handler, post: bool = False):
-    """Auth for every /hub/api/* call. POSTs also need X-Hub-Request, which a
-    cross-site form can't send. A crash becomes an `error`, not a 500."""
+    """Auth for every /hub/api/* call: GETs for the owner or the partner, POSTs
+    for the owner only. POSTs also need X-Hub-Request, which a cross-site form
+    can't send. A crash becomes an `error`, not a 500."""
     async def endpoint(request: Request) -> Response:
-        if not _authed(request):
+        if not _can_view(request):
             return _json({"error": "unauthorized"}, 401)
+        if post and not _authed(request):
+            return _json({"error": VIEW_ONLY}, 403)
         if post and request.headers.get("x-hub-request") != "1":
             return _json({"error": "forbidden"}, 403)
         try:
@@ -259,6 +297,11 @@ def _api(handler, post: bool = False):
             log.exception("hub %s failed", request.url.path)
             return _json({"error": "This part of the hub couldn't be loaded. The details are in the server log."})
     return endpoint
+
+
+async def api_whoami(request: Request) -> dict:
+    """GET /hub/api/whoami: so the page can say when it is view only."""
+    return {"role": _role(request)}
 
 
 # --- small helpers ---------------------------------------------------------------
@@ -1040,6 +1083,10 @@ async def api_pnl(request: Request) -> dict:
     own code (see pnl.py). The P&L not answering is an error, never zeros."""
     base: dict[str, Any] = {"pnl_url": config.PNL_URL, "creative_url": config.CREATIVE_URL,
                             "core_hub_url": config.CORE_HUB_URL}
+    # An embedded app's address can carry its access key (?key=...): never for the view-only partner.
+    # (agent.py calls this with a bare query object, which has no cookies.)
+    if getattr(request, "cookies", None) and _role(request) == "partner":
+        base = {k: v.split("?")[0] for k, v in base.items()}
     picked = _pnl_range(request)
     if picked is None:
         return {**base, "ok": False, "error": PNL_BAD_RANGE}
@@ -3657,9 +3704,11 @@ async def api_database(request: Request) -> dict:
 
 
 async def api_database_export(request: Request) -> Response:
-    """A CSV of the sales, the abandoned checkouts or the quiz takers (signed in only)."""
-    if not _authed(request):
+    """A CSV of the sales, the abandoned checkouts or the quiz takers (the owner only: customer details)."""
+    if not _can_view(request):
         return _json({"error": "unauthorized"}, 401)
+    if not _authed(request):
+        return _json({"error": VIEW_ONLY}, 403)
     q = request.query_params
     days = _backend_days(q.get("range"))
     what = str(q.get("what") or "sales")
@@ -3864,6 +3913,7 @@ routes = [
     Route("/hub/", slash, methods=["GET"]),
     Route("/hub/login", login, methods=["GET", "POST"]),
     Route("/hub/logout", logout, methods=["GET"]),
+    Route("/hub/api/whoami", _api(api_whoami), methods=["GET"]),
     Route("/hub/api/pnl", _api(api_pnl), methods=["GET"]),
     Route("/hub/api/overview", _api(api_overview), methods=["GET"]),
     Route("/hub/api/orders", _api(api_orders), methods=["GET"]),

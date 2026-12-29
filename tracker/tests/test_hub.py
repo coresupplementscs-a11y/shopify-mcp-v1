@@ -290,6 +290,93 @@ def test_repeated_wrong_logins_are_throttled(client):
     assert r.status_code == 429
 
 
+# --- the view-only partner ----------------------------------------------------------
+
+def partner_login(client) -> dict:
+    """Sign in with the partner key; the Cookie header of that session."""
+    r = client.post("/hub/login", content=f"token={hub._partner_key()}", headers={
+        "Content-Type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/hub"
+    cookie = r.headers["set-cookie"]
+    for part in ("httponly", "samesite=strict", "path=/hub", "max-age=7776000"):
+        assert part in cookie.lower()
+    value = hub._partner_session_value()
+    assert f"hub_session={value}" in cookie and ADMIN not in cookie and hub._partner_key() not in cookie
+    client.cookies.clear()
+    return {"Cookie": f"hub_session={value}"}
+
+
+def test_partner_key_and_cookie_are_not_the_owners(client):
+    values = [ADMIN, hub._session_value(), hub._partner_key(), hub._partner_session_value()]
+    assert len(set(values)) == 4
+    # The key is for the login form only: not a bearer token, not a cookie.
+    assert client.get("/hub/api/whoami", headers={"Authorization": f"Bearer {hub._partner_key()}"}).status_code == 401
+    assert client.get("/hub/api/whoami", headers={"Cookie": f"hub_session={hub._partner_key()}"}).status_code == 401
+    r = client.post("/hub/login", content=f"token={hub._partner_key()}x", headers={
+        "Content-Type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+    assert r.status_code == 401 and "set-cookie" not in r.headers and "didn't match" in r.text
+
+
+def test_partner_can_look_but_not_change_or_export(client, shop, meta):
+    seed(shop)
+    partner = partner_login(client)
+    assert client.get("/hub", headers=partner).text == "<main>hub</main>"
+    assert client.get("/hub/api/whoami", headers=partner).json() == {"role": "partner"}
+    assert client.get("/hub/api/watchdog", headers=partner).status_code == 200
+    assert client.get("/hub/api/overview", headers=partner).status_code == 200
+    refused = {"error": hub.VIEW_ONLY}
+    posts = [r.path for r in hub.routes if "POST" in r.methods and r.path.startswith("/hub/api/")]
+    assert "/hub/api/resend/{order_id}" in posts and len(posts) > 10
+    for path in posts:
+        url = re.sub(r"\{\w+\}", "101", path)
+        r = client.post(url, headers={**partner, "X-Hub-Request": "1"})
+        assert r.status_code == 403 and r.json() == refused, path
+    for what in ("sales", "abandoned", "quiz"):
+        r = client.get(f"/hub/api/database/export?what={what}", headers=partner)
+        assert r.status_code == 403 and r.json() == refused, what
+    assert meta.sent == [] and db.get_order("104") is None
+    # The cookie opens nothing outside the hub.
+    assert client.get("/report", headers=partner).status_code == 401
+    assert client.post("/mcp", json={}, headers=partner).status_code == 401
+
+
+def test_owner_keeps_everything_beside_the_partner(client, shop, meta):
+    r = client.post("/hub/login", content=f"token={ADMIN}", headers={
+        "Content-Type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+    assert r.status_code == 303 and f"hub_session={hub._session_value()}" in r.headers["set-cookie"]
+    client.cookies.clear()
+    for owner in (API, {"Cookie": f"hub_session={hub._session_value()}"}):
+        assert client.get("/hub/api/whoami", headers=owner).json() == {"role": "owner"}
+        assert client.post("/hub/api/watchdog/run", headers={**owner, "X-Hub-Request": "1"}).status_code == 200
+        r = client.get("/hub/api/database/export?what=sales", headers=owner)
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert client.get("/hub/api/database/export?what=sales").status_code == 401
+
+
+def test_bumping_the_partner_key_version_signs_the_partner_out(client, monkeypatch):
+    partner = partner_login(client)
+    old_key = hub._partner_key()
+    monkeypatch.setattr(hub, "PARTNER_KEY_VERSION", b"v2")
+    assert client.get("/hub/api/whoami", headers=partner).status_code == 401
+    assert client.get("/hub", headers=partner).text.startswith("<form>")
+    r = client.post("/hub/login", content=f"token={old_key}", headers={
+        "Content-Type": "application/x-www-form-urlencoded"}, follow_redirects=False)
+    assert r.status_code == 401
+    assert hub._partner_key() != old_key
+    # The owner stays signed in.
+    owner = {"Cookie": f"hub_session={hub._session_value()}"}
+    assert client.get("/hub/api/whoami", headers=owner).json() == {"role": "owner"}
+
+
+def test_partner_never_gets_an_embedded_apps_access_key(client, monkeypatch):
+    monkeypatch.setattr(config, "CORE_HUB_URL", "https://corehub.example.com/?key=hub-access")
+    partner = partner_login(client)
+    # A backwards range answers without asking the P&L, and still names the apps.
+    url = "/hub/api/pnl?from=2026-09-28&to=2026-09-27"
+    assert client.get(url, headers=partner).json()["core_hub_url"] == "https://corehub.example.com/"
+    assert client.get(url, headers=API).json()["core_hub_url"] == "https://corehub.example.com/?key=hub-access"
+
+
 # --- ranges -------------------------------------------------------------------------
 
 def test_parallel_sections_share_one_shopify_listing(shop):

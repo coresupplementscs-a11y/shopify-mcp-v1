@@ -115,6 +115,8 @@ button{font:inherit;color:inherit}
 .apptab:hover{color:var(--text)}
 .apptab.on{background:var(--text);color:#000}
 .apptab .dot{width:7px;height:7px}
+.view-only :is([data-owner-only],[data-approve],[data-dismiss],[data-resend],[data-stocksave],[data-stockedit],
+  [data-act="save"],[data-act="add"]){display:none}
 .counts{margin-left:auto;display:flex;align-items:center}   /* both counters, so they wrap under the tabs together */
 .ocount{display:flex;align-items:center;gap:10px;cursor:default}
 .oc-bag{flex:none;display:block;width:21px;height:24px}
@@ -788,6 +790,7 @@ footer a,.linkbtn{color:var(--dim)}
     <button type="button" class="apptab" id="tabEvoria" aria-pressed="false" hidden>Evoria</button>
     <button type="button" class="apptab" id="tabAccount" aria-pressed="false" hidden>leggings</button>
   </nav>
+  <span class="sub" id="viewOnly" hidden>View only</span>
   <div class="counts">
   <div class="ocount" id="ocount" hidden>
     <svg class="oc-bag" viewBox="0 0 24 28" aria-hidden="true" focusable="false"><path d="M6.9 8.2C7 4.4 8.7 1.6 11 1.6c1.7 0 2.8 1.4 3.3 3.5" fill="none" stroke="#fafafa" stroke-width="1.7" stroke-linecap="round"/><path d="M2.6 7.7L16.2 5.9 18.4 26.4.9 24.9z" fill="#fafafa"/><path d="M16.2 5.9l3.4 1.1 3 17.6-4.2 1.8z" fill="#8c8c8c"/><text x="12.4" y="21.2" text-anchor="middle" font-size="13" font-weight="800" fill="#000" transform="skewX(-8)">S</text></svg>
@@ -921,7 +924,7 @@ footer a,.linkbtn{color:var(--dim)}
   <section class="sec" id="sec-status" aria-labelledby="h-status">
     <div class="sec-h">
       <div><h2 id="h-status">Tracking health</h2><div class="sub" id="modeLine"></div></div>
-      <div class="row"><span class="spin" aria-hidden="true"></span><button class="btn" type="button" id="runChecks">Run checks now</button></div>
+      <div class="row"><span class="spin" aria-hidden="true"></span><button class="btn" type="button" id="runChecks" data-owner-only>Run checks now</button></div>
     </div>
     <div class="sec-msg"></div>
     <div class="sec-body"></div>
@@ -983,7 +986,7 @@ footer a,.linkbtn{color:var(--dim)}
       <div class="form">
         <label>Pixel<select id="testPixel"><option value="">Main pixel</option></select></label>
         <label>Test events code<input id="testCode" placeholder="TEST12345" maxlength="64" spellcheck="false" autocapitalize="characters"></label>
-        <button class="btn primary" type="submit" id="testBtn">Send test event</button>
+        <button class="btn primary" type="submit" id="testBtn" data-owner-only>Send test event</button>
       </div>
       <div id="testOut" class="out" aria-live="polite"></div>
     </form>
@@ -1072,10 +1075,10 @@ footer a,.linkbtn{color:var(--dim)}
       <select id="dbCountry" aria-label="Country"><option value="">Every country</option></select>
       <select id="dbLanding" aria-label="Landing page"><option value="">Every landing page</option><option value="direct">Product page</option><option value="listicle">Listicle</option><option value="quiz">Quiz</option></select>
       <select id="dbKind" aria-label="Kind of sale"><option value="">New sales and MRR</option><option value="new">New sales only</option><option value="mrr">MRR only</option></select>
-      <span class="sub small" style="margin-left:auto">Download CSV:</span>
-      <a class="btn sm" id="dbCsvSales" href="/hub/api/database/export?what=sales&amp;range=30d">Sales</a>
-      <a class="btn sm" id="dbCsvAbandoned" href="/hub/api/database/export?what=abandoned&amp;range=30d">Abandoned</a>
-      <a class="btn sm" id="dbCsvQuiz" href="/hub/api/database/export?what=quiz&amp;range=30d">Quiz</a>
+      <span class="sub small" style="margin-left:auto" data-owner-only>Download CSV:</span>
+      <a class="btn sm" id="dbCsvSales" data-owner-only href="/hub/api/database/export?what=sales&amp;range=30d">Sales</a>
+      <a class="btn sm" id="dbCsvAbandoned" data-owner-only href="/hub/api/database/export?what=abandoned&amp;range=30d">Abandoned</a>
+      <a class="btn sm" id="dbCsvQuiz" data-owner-only href="/hub/api/database/export?what=quiz&amp;range=30d">Quiz</a>
     </div>
     <div class="sec-msg" id="dbMsg"></div>
     <div class="be-body" id="dbBody"></div>
@@ -1094,7 +1097,7 @@ footer a,.linkbtn{color:var(--dim)}
           <button type="button" data-berange="180d" aria-pressed="false">180 days</button>
           <button type="button" data-berange="365d" aria-pressed="false">1 year</button>
         </div>
-        <button class="btn sm" type="button" id="beSync">Sync now</button>
+        <button class="btn sm" type="button" id="beSync" data-owner-only>Sync now</button>
       </div>
     </div>
     <div class="sec-msg" id="beMsg"></div>
@@ -1137,7 +1140,7 @@ footer a,.linkbtn{color:var(--dim)}
           <button type="button" data-cdb="iterating" aria-pressed="false">Iterating</button>
           <button type="button" data-cdb="retired" aria-pressed="false">Retired</button>
         </div>
-        <button class="btn sm" type="button" id="cdbScan">Check for new ads</button>
+        <button class="btn sm" type="button" id="cdbScan" data-owner-only>Check for new ads</button>
       </div>
     </div>
     <div class="sec-msg" id="cdbMsg"></div>
@@ -4434,6 +4437,12 @@ var PNL = (function () {
   if (S.view !== 'hub') showView(S.view);
   paintControls();
   loadAll();
+  // A view-only partner login (hub.py): the server refuses every change; this says so and hides those buttons.
+  api('/hub/api/whoami').then(function (d) {
+    if (d.role !== 'partner') return;
+    document.body.classList.add('view-only');
+    document.getElementById('viewOnly').hidden = false;
+  }).catch(function () { /* the server still refuses changes */ });
 })();
 </script>
 </body>
