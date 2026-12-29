@@ -5323,7 +5323,7 @@ def test_ad_spend_wants_two_days(client, query):
 
 
 def test_the_new_ad_accounts_and_products_are_the_main_line():
-    # Dec 28 2026: sweater and the other new accounts, UroControl, the Glycolic Body Stick and Floralin.
+    # Dec 28-29 2026: sweater and the other new accounts, UroControl, the Glycolic Body Stick, Floralin and the Scalp Bar.
     assert hub._line_of_campaign("Bladder WW", "120254533266700246", "1109873657920805") == "organs"
-    for pid in ("15640176132349", "15640867340541", "15644686221565"):
+    for pid in ("15640176132349", "15640867340541", "15644686221565", "15645006266621"):
         assert hub._line_of_order({"line_items": [{"product_id": int(pid)}]}) == "organs"

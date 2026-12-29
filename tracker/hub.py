@@ -2813,10 +2813,10 @@ LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline", "unta
                     "campaign_accounts": ("1121302387595509", *config.NEW_AD_ACCOUNT_IDS),
                     "campaign_from_id": ("120251183489780610", "120255346374090769"),
                     "product_ids": ("15467646189821", "15557396955389", "15570965037309"),
-                    # Dec 28 2026: UroControl, Glycolic Body Stick, Floralin. The line's sales too, but each its own product in Product ROAS.
-                    "own_product_ids": ("15640176132349", "15640867340541", "15644686221565"),
+                    # Dec 28-29 2026: UroControl, Glycolic Body Stick, Floralin, Korean Scalp Revival Bar. The line's sales too, but each its own product in Product ROAS.
+                    "own_product_ids": ("15640176132349", "15640867340541", "15644686221565", "15645006266621"),
                     "handles": ("bloodline-ancestral-fertility", "spermfuel-loads", "untamed-hunter",
-                                "urocontrol", "smooth-even-glycolic-body-stick", "floralin")}}
+                                "urocontrol", "smooth-even-glycolic-body-stick", "floralin", "korean-scalp-revival-bar")}}
 REST_LINE = "archive"
 DEFAULT_LINE = "organs"
 
