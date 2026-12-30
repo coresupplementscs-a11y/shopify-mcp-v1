@@ -900,6 +900,11 @@ def _fallback_name() -> str:
 # products those are is worked out with no setup: from what the store saw each
 # campaign sell, else from the campaign's name.
 
+# A second Shopify product that is the same product to the tracker: its sales count under the first one's id.
+# Dec 30 2026 (Marwan, via Page Ripper): urocontrol-sale, the one-time $34.95 / $47 / $66 UroControl for Top 5 + Europe.
+SAME_PRODUCT = {"15649969733885": "15640176132349"}
+
+
 def _lines(order: dict) -> list[dict]:
     """An order's line items: product id, title, subtotal (what was paid: price x
     quantity less the line's discounts), quantity, and whether it was free (nothing
@@ -915,7 +920,8 @@ def _lines(order: dict) -> list[dict]:
         qty = qty if math.isfinite(qty) and qty > 0 else 0.0
         priced = i.get("price") not in (None, "")
         paid = tracking.line_paid(i) if priced else 0.0
-        out.append({"product_id": shopify.numeric_id(i.get("product_id")),
+        pid = shopify.numeric_id(i.get("product_id"))
+        out.append({"product_id": SAME_PRODUCT.get(pid, pid),
                     "title": str(i.get("title") or i.get("name") or "").strip()[:200],
                     "subtotal": paid, "qty": qty, "free": priced and paid == 0})
     return out
@@ -2861,7 +2867,7 @@ LINES = {"organs": {"label": "Organs", "campaign": ("organs", "bloodline", "unta
                     "campaign_from_id": ("120251183489780610", "120255346374090769"),
                     "product_ids": ("15467646189821", "15557396955389", "15570965037309"),
                     # Dec 28-29 2026: UroControl, Glycolic Body Stick, Floralin, Korean Scalp Revival Bar. The line's sales too, but each its own product in Product ROAS.
-                    "own_product_ids": ("15640176132349", "15640867340541", "15644686221565", "15645006266621"),
+                    "own_product_ids": ("15640176132349", "15640867340541", "15644686221565", "15645006266621", "15649969733885"),
                     "handles": ("bloodline-ancestral-fertility", "spermfuel-loads", "untamed-hunter",
                                 "urocontrol", "smooth-even-glycolic-body-stick", "floralin", "korean-scalp-revival-bar")}}
 REST_LINE = "archive"

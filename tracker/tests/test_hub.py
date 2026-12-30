@@ -5414,3 +5414,9 @@ def test_the_new_ad_accounts_and_products_are_the_main_line():
     assert hub._line_of_campaign("Bladder WW", "120254533266700246", "1109873657920805") == "organs"
     for pid in ("15640176132349", "15640867340541", "15644686221565", "15645006266621"):
         assert hub._line_of_order({"line_items": [{"product_id": int(pid)}]}) == "organs"
+
+def test_urocontrol_sale_counts_as_urocontrol():
+    order = {"line_items": [{"product_id": 15649969733885, "title": "UroControl",
+                             "price": "34.95", "quantity": 1}]}
+    assert [ln["product_id"] for ln in hub._lines(order)] == ["15640176132349"]
+    assert hub._line_of_order(order) == "organs"
