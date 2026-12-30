@@ -161,9 +161,39 @@ def build_event(p: dict, ip: str, user_agent: str, now: Optional[float] = None) 
     return event
 
 
+# Dec 30 2026 (Marwan: "let's do whatever is best you think, just to protect us"): Meta put uro.getcoresupps.com
+# in a health category (full block of its data from about Jan 27 2027) and loadvadv4gags.pages.dev on core
+# setup. Core Club's sales all come from getcoresupps.com, so the UroControl landing pages stop sending Meta
+# their page events: less health-category data in Core Club, so Meta has less reason to widen the block to
+# the dataset or the store. Their events are still stored (status "kept") and the visit, its ad and its click
+# still reach the store's events exactly as before. The pages' browser pixel comes off separately.
+NO_META_HOSTS = frozenset({
+    "uro.getcoresupps.com", "uroquiz.getcoresupps.com",
+    "loadvadv2hy.pages.dev", "loadvadv4gags.pages.dev", "loadvusmtadv6hy.pages.dev", "loadvurocontrolsmnlp.pages.dev",
+})
+KEPT = "kept"
+
+
+def kept_from_meta(event: dict) -> bool:
+    """A landing event from a page whose data no longer goes to Meta."""
+    try:
+        host = (urlparse(str(event.get("event_source_url") or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in NO_META_HOSTS
+
+
+def keep(event: dict, client_id: str = "") -> None:
+    """Store the event for the dashboard and our own checks, without sending it."""
+    meta_capi._record(event, "landing", KEPT, "", meta_capi.primary_pixel()["pixel_id"], client_id)
+
+
 async def send(event: dict, client_id: str = "") -> None:
     """To Core Club only: the pages' browser pixel is Core Club, so that is where
     the pair meets. A failure is recorded like any other and never retried in a loop."""
+    if kept_from_meta(event):
+        keep(event, client_id)
+        return
     try:
         await meta_capi.send_event(event, source="landing", attempts=2,
                                    pixel=meta_capi.primary_pixel(), client_id=client_id)

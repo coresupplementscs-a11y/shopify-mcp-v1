@@ -419,3 +419,23 @@ def test_evoria_keeps_the_time_it_had(client, meta, monkeypatch):
                              "203.0.113.9", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148")
     assert ev["user_data"]["fbc"].endswith("." + CLICK) and ms(ev["user_data"]["fbc"]) > ms(fbc_at(100))
     assert meta_capi.build_user_data(fbc=ev["user_data"]["fbc"], first_seen=False)["fbc"] == ev["user_data"]["fbc"]
+
+
+# --- Dec 30 2026: the UroControl pages Meta put in a health category send Meta nothing ---------------
+
+def test_urocontrol_pages_are_stored_but_never_sent_to_meta(client, meta):
+    import db
+    for url in ("https://uro.getcoresupps.com/uc-mt-list1?utm_source=facebook&ad_id=A1&fbclid=IwAR" + "u" * 60,
+                "https://uroquiz.getcoresupps.com/quiz1",
+                "https://loadvadv2hy.pages.dev/adv2-hy/",
+                "https://loadvadv4gags.pages.dev/",
+                "https://loadvusmtadv6hy.pages.dev/us-mt-adv6-hy/",
+                "https://loadvurocontrolsmnlp.pages.dev/urocontrol-s-m-nlp/"):
+        assert post(client, url=url, id=f"uc_{time.time_ns()}").status_code == 204
+    run_pending(client)
+    assert meta.events == []                                         # nothing from those sites reaches Meta
+    kept = db.recent_events(limit=20)
+    assert len([e for e in kept if e["status"] == "kept" and e["source"] == "landing"]) == 6
+    post(client, url="https://scalp.getcoresupps.com/")            # every other page still goes
+    run_pending(client)
+    assert len(meta.events) == 1
