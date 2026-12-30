@@ -1449,9 +1449,13 @@ async def be_meta_blocking(now: float) -> dict:
                                        meta_ads.ads_token() or config.META_ACCESS_TOKEN)
         except meta_ads.MetaReadError as e:
             return blind("be_meta_blocking", f"Couldn't read Meta's diagnostics: {scrub(e, 120)}")
-        items = blocking_items(data.get("data") or [])
+        rows = data.get("data") or []
+        items = blocking_items(rows)
         if not items:
-            return result("be_meta_blocking", "ok", "Meta lists no website of ours as blocked or restricted.")
+            # Meta knows uro.getcoresupps.com is blocked (Dec 30): a list that doesn't say so can't be trusted.
+            keys = ", ".join(scrub(_d(r).get("key") or _d(r).get("title") or "?", 60) for r in rows[:12]) or "none"
+            return blind("be_meta_blocking", f"Meta's diagnostics list ({len(rows)}: {keys}) doesn't show the blocked "
+                                             f"sites Events Manager shows, so this can't judge yet.")
         hosts = sorted({h for i in items for h in i["hosts"]})
         store = [h for h in hosts if h in STORE_HOSTS]
         new = [h for h in hosts if h not in KNOWN_BLOCKED and h not in STORE_HOSTS]

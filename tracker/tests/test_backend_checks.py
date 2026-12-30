@@ -1224,8 +1224,8 @@ BLOCK = {"key": "tiered_enforcement_full_blocking_web_actions", "result": "faile
 
 
 @pytest.mark.parametrize("checks, status, words", [
-    ([], "ok", "no website of ours"),
-    ([{"key": "pixel_new_domains_detected", "result": "failed", "title": "Confirm domains"}], "ok", "no website"),
+    ([], "ok", "can't judge"),
+    ([{"key": "pixel_new_domains_detected", "result": "failed", "title": "Confirm domains"}], "ok", "pixel_new_domains"),
     ([BLOCK], "warn", "known since Dec 30"),
     ([{**BLOCK, "description": "Blocked websites: uro.getcoresupps.com, scalp.getcoresupps.com"}], "warn", "new site"),
     ([{**BLOCK, "description": "Blocked websites: getcoresupps.com"}], "fail", "STORE"),
@@ -1233,7 +1233,7 @@ BLOCK = {"key": "tiered_enforcement_full_blocking_web_actions", "result": "faile
 def test_websites_meta_blocks(monkeypatch, checks, status, words):
     seen = graph(monkeypatch, lambda r: {"data": checks})
     c = meta_check(bc.be_meta_blocking)
-    assert c["status"] == status and words in c["detail"] and not c.get("blind")
+    assert c["status"] == status and words in c["detail"] and bool(c.get("blind")) == (status == "ok")
     assert seen[0].url.path.endswith(f"/{MAIN}/da_checks")
 
 
