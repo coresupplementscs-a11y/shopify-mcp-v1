@@ -171,6 +171,8 @@ NO_META_HOSTS = frozenset({
     "uro.getcoresupps.com", "uroquiz.getcoresupps.com",
     "loadvadv2hy.pages.dev", "loadvadv4gags.pages.dev", "loadvusmtadv6hy.pages.dev", "loadvurocontrolsmnlp.pages.dev",
 })
+# Any UroControl page made later too (Page Ripper adds new ones: urocontrol-gag.pages.dev on Dec 30).
+UROCONTROL_HOST = re.compile(r"uro(control|quiz|\.)")
 KEPT = "kept"
 
 
@@ -180,7 +182,7 @@ def kept_from_meta(event: dict) -> bool:
         host = (urlparse(str(event.get("event_source_url") or "")).hostname or "").lower()
     except ValueError:
         return False
-    return host in NO_META_HOSTS
+    return host in NO_META_HOSTS or bool(UROCONTROL_HOST.search(host))
 
 
 def keep(event: dict, client_id: str = "") -> None:

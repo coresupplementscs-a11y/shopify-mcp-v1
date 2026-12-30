@@ -430,12 +430,14 @@ def test_urocontrol_pages_are_stored_but_never_sent_to_meta(client, meta):
                 "https://loadvadv2hy.pages.dev/adv2-hy/",
                 "https://loadvadv4gags.pages.dev/",
                 "https://loadvusmtadv6hy.pages.dev/us-mt-adv6-hy/",
-                "https://loadvurocontrolsmnlp.pages.dev/urocontrol-s-m-nlp/"):
+                "https://loadvurocontrolsmnlp.pages.dev/urocontrol-s-m-nlp/",
+                "https://urocontrol-gag.pages.dev/"):
         assert post(client, url=url, id=f"uc_{time.time_ns()}").status_code == 204
     run_pending(client)
     assert meta.events == []                                         # nothing from those sites reaches Meta
     kept = db.recent_events(limit=20)
-    assert len([e for e in kept if e["status"] == "kept" and e["source"] == "landing"]) == 6
-    post(client, url="https://scalp.getcoresupps.com/")            # every other page still goes
+    assert len([e for e in kept if e["status"] == "kept" and e["source"] == "landing"]) == 7
+    for url in ("https://scalp.getcoresupps.com/", "https://europe-deals.pages.dev/", "https://getcoresupps.com/pages/x"):
+        post(client, url=url, id=f"ok_{time.time_ns()}")          # every other page still goes
     run_pending(client)
-    assert len(meta.events) == 1
+    assert len(meta.events) == 3
