@@ -1214,29 +1214,3 @@ def test_events_built_by_the_landing_code_send_no_older_click(monkeypatch):
     stored(lambda p, url: pages.build_event(p, "203.0.113.9", IPHONE)["user_data"]["fbc"])
     c = check("be_fbc")
     assert judged(c) == ("ok", False) and "30 of 30 click IDs" in c["detail"] and "older" not in c["detail"]
-
-
-# --- Dec 30 2026: websites Meta blocks -----------------------------------------------------------
-
-BLOCK = {"key": "tiered_enforcement_full_blocking_web_actions", "result": "failed",
-         "title": "Your websites will be blocked from sharing data with Meta",
-         "description": "Some website data will be blocked in 28 days. Blocked websites: uro.getcoresupps.com"}
-
-
-@pytest.mark.parametrize("checks, status, words", [
-    ([], "ok", "can't judge"),
-    ([{"key": "pixel_new_domains_detected", "result": "failed", "title": "Confirm domains"}], "ok", "pixel_new_domains"),
-    ([BLOCK], "warn", "known since Dec 30"),
-    ([{**BLOCK, "description": "Blocked websites: uro.getcoresupps.com, scalp.getcoresupps.com"}], "warn", "new site"),
-    ([{**BLOCK, "description": "Blocked websites: getcoresupps.com"}], "fail", "STORE"),
-])
-def test_websites_meta_blocks(monkeypatch, checks, status, words):
-    seen = graph(monkeypatch, lambda r: {"data": checks})
-    c = meta_check(bc.be_meta_blocking)
-    assert c["status"] == status and words in c["detail"] and bool(c.get("blind")) == (status == "ok")
-    assert seen[0].url.path.endswith(f"/{MAIN}/da_checks")
-
-
-def test_websites_meta_blocks_unreadable_is_blind(monkeypatch):
-    graph(monkeypatch, lambda r: httpx.Response(403, json={"error": {"message": "(#200) no permission"}}))
-    assert judged(meta_check(bc.be_meta_blocking)) == ("ok", True)

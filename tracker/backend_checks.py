@@ -58,7 +58,6 @@ NAMES = {
     "be_clock": "Event clock",
     "be_meta_counts": "Meta received what we sent",
     "be_meta_view": "Meta's own warnings",
-    "be_meta_blocking": "Websites Meta blocks",
     "be_process": "Server memory and restarts",
     "be_queue": "Nothing stuck",
     "be_lag": "How fast sales reach Meta",
@@ -1415,66 +1414,6 @@ async def be_meta_view(now: float) -> dict:
     return await _cached_meta(("view", db.DB_PATH, config.META_PIXEL_ID), now, make)
 
 
-# Dec 30 2026 (Marwan: "just to protect us"): Meta put uro.getcoresupps.com in a health category and will block
-# its data. The store (getcoresupps.com) sends every sale; if Meta ever lists it, every campaign loses its
-# purchases, so that is a fail the 15-minute alarm picks up. Any other blocked or restricted site is a warning.
-# Read from Meta's own diagnostics on Core Club (the list Events Manager shows under Diagnostics).
-STORE_HOSTS = {"getcoresupps.com", "www.getcoresupps.com"}
-KNOWN_BLOCKED = {"uro.getcoresupps.com", "loadvadv4gags.pages.dev"}      # listed on Dec 30 2026
-_HOST_RE = re.compile(r"\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|dev|app|net|org|io|co|shop|store|ca))\b")
-_BLOCK_WORDS = ("block", "restrict", "enforcement", "core setup", "category", "health", "medical")
-
-
-def blocking_items(checks: list) -> list[dict]:
-    """Meta's diagnostics that are about blocking or restricting a website's data, each with the sites it names."""
-    out = []
-    for c in checks or []:
-        c = _d(c)
-        text = " ".join(str(c.get(k) or "") for k in ("key", "title", "description", "user_message", "result"))
-        low = text.lower()
-        if str(c.get("result") or "").lower() in ("passed", "pass", "ok"):
-            continue
-        if not any(w in low for w in _BLOCK_WORDS):
-            continue
-        hosts = sorted({h for h in _HOST_RE.findall(low) if not h.endswith(("facebook.com", "meta.com", "fb.com"))})
-        out.append({"title": scrub(c.get("title") or c.get("key") or "", 120), "hosts": hosts})
-    return out
-
-
-async def be_meta_blocking(now: float) -> dict:
-    async def make() -> dict:
-        try:
-            data = await meta_ads._get(f"{config.META_PIXEL_ID}/da_checks",
-                                       {"fields": "key,title,description,result,user_message"},
-                                       meta_ads.ads_token() or config.META_ACCESS_TOKEN)
-        except meta_ads.MetaReadError as e:
-            return blind("be_meta_blocking", f"Couldn't read Meta's diagnostics: {scrub(e, 120)}")
-        rows = data.get("data") or []
-        items = blocking_items(rows)
-        if not items:
-            # Meta knows uro.getcoresupps.com is blocked (Dec 30): a list that doesn't say so can't be trusted.
-            keys = ", ".join(scrub(_d(r).get("key") or _d(r).get("title") or "?", 60) for r in rows[:12]) or "none"
-            return blind("be_meta_blocking", f"Meta's diagnostics list ({len(rows)}: {keys}) doesn't show the blocked "
-                                             f"sites Events Manager shows, so this can't judge yet.")
-        hosts = sorted({h for i in items for h in i["hosts"]})
-        store = [h for h in hosts if h in STORE_HOSTS]
-        new = [h for h in hosts if h not in KNOWN_BLOCKED and h not in STORE_HOSTS]
-        said = "; ".join(i["title"] for i in items[:3])
-        if store:
-            return result("be_meta_blocking", "fail",
-                          f"Meta lists the STORE ({', '.join(store)}) as blocked or restricted: every sale it sends "
-                          f"may stop reaching Meta. Meta says: {said}.")
-        if new:
-            return result("be_meta_blocking", "warn",
-                          f"Meta lists a new site as blocked or restricted: {', '.join(new)} (already known: "
-                          f"{', '.join(sorted(KNOWN_BLOCKED))}). The store is not listed. Meta says: {said}.")
-        return result("be_meta_blocking", "warn",
-                      f"Meta blocks or restricts {', '.join(hosts) or 'some sites'} (known since Dec 30; no sales come "
-                      f"from them). The store is not listed. Meta says: {said}.")
-
-    return await _cached_meta(("blocking", db.DB_PATH, config.META_PIXEL_ID), now, make)
-
-
 # --- what can't be judged -------------------------------------------------------------------
 
 BLIND_KEY = "blind_since"
@@ -1542,7 +1481,6 @@ async def run(now: Optional[float] = None, gate: bool = True, tracking_checks: t
     now = time.time() if now is None else now
     found = {c["id"]: c for c in await asyncio.to_thread(data_checks, now, gate)}
     for cid, fn in (("be_meta_counts", be_meta_counts), ("be_meta_view", be_meta_view),
-                    ("be_meta_blocking", be_meta_blocking),
                     ("be_process", be_process), ("be_jobs", be_jobs), ("be_exposure", be_exposure),
                     ("be_errors", be_errors)):
         found[cid] = await _one(cid, fn, now)
