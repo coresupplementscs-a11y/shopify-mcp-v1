@@ -265,6 +265,34 @@ def ingest_pixel_event(p: dict, ip: str, user_agent: str) -> Optional[dict]:
     return {k: v for k, v in event.items() if v is not None}
 
 
+# Dec 31 2026 (Marwan, via the Ads Uploader: "chek cto trakicn gis ogod"): a product sold on a Shopify page
+# (/pages/...), not on its product page, gets no product_viewed from Shopify, so Meta saw its add to carts but no
+# view. The page's own PageView stands in: a ViewContent for the page's product goes along with it.
+PAGE_PRODUCTS = {
+    "/pages/bso-prostate-pdp": {"value": 34.99, "currency": "USD", "content_ids": ["15652933796093"],
+                                "contents": [{"id": "15652933796093", "quantity": 1, "item_price": 34.99}],
+                                "content_type": "product", "content_name": "CORE Black Seed Oil"},
+}
+
+
+def page_view_content(event: Optional[dict]) -> Optional[dict]:
+    """The ViewContent a product page built as a Shopify page owes Meta, made from its PageView (same visitor,
+    time and page; its own event id), or None."""
+    if not event or event.get("event_name") != "PageView":
+        return None
+    try:
+        path = (urlparse(str(event.get("event_source_url") or "")).path or "").rstrip("/").lower()
+    except ValueError:
+        return None
+    product = PAGE_PRODUCTS.get(path)
+    if not product:
+        return None
+    pv_id = str(event.get("event_id") or "")
+    return {**event, "event_name": "ViewContent",
+            "event_id": "ViewContent_" + pv_id.removeprefix("PageView_"),
+            "custom_data": json.loads(json.dumps(product))}
+
+
 # --- orders -----------------------------------------------------------------
 
 def tracking_start() -> float:

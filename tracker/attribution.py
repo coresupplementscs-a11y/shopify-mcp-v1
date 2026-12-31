@@ -656,8 +656,8 @@ def resolve_names(ad: dict, catalog: Optional[list]) -> Optional[dict]:
     if not (first or second):
         return None
     rows = _in_campaign(catalog, ad.get("campaign_id"), ad.get("campaign_name"))
-    if ad.get("adset_id"):
-        rows = [r for r in rows if str(r.get("adset_id") or "") == str(ad["adset_id"])]
+    if ad.get("adset_id"):   # Dec 31 2026: Facebook's browser can cut a long link mid-id ("adset_id=12025"): a cut id still names its ad set
+        rows = [r for r in rows if str(r.get("adset_id") or "").startswith(str(ad["adset_id"]))]
     found: dict[str, dict] = {}
     for adset, name in ((first, second), (second, first)):
         for r in rows:
@@ -697,7 +697,13 @@ def identify(ad: dict, catalog: Optional[list]) -> dict:
     one ad are kept as the link gave them, with ambiguous set."""
     out = {k: ad.get(k) or "" for k in ("ad_id", "adset_id", "campaign_id", "ad_name", "adset_name",
                                          "campaign_name")}
-    row = _indexes(catalog)["by_id"].get(out["ad_id"]) if out["ad_id"] else resolve_names(ad, catalog)
+    row = _indexes(catalog)["by_id"].get(out["ad_id"]) if out["ad_id"] else None
+    if not row:
+        # Dec 31 2026: an ad id Facebook's browser cut short ("ad_id=1202") is found by the link's names, inside its
+        # campaign, only when the ad they name has an id that starts with what is left of it.
+        named = resolve_names(ad, catalog)
+        if named and str(named.get("ad_id") or "").startswith(out["ad_id"]):
+            row = named
     if row:
         for k in out:
             out[k] = str(row.get(k) or "") or out[k]

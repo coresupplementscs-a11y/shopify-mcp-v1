@@ -254,6 +254,9 @@ async def collect(request: Request) -> Response:
         event = None                                # our own test browser or a crawler: kept, never sent to Meta
     if event:
         tracking.fire_and_forget(tracking.send_pixel_event(event, cid))
+        view = tracking.page_view_content(event)     # a product sold on a Shopify page: its view goes too
+        if view:
+            tracking.fire_and_forget(tracking.send_pixel_event(view, cid))
     if tracking.carries_contact(payload.get("name")):
         tracking.fire_and_forget(tracking.release_held(cid))
     return Response(status_code=204, headers=CORS)
