@@ -529,7 +529,7 @@ def be_once(data: Data) -> dict:
 
 MATCH_WORDS = {"checkout_token": "their checkout", "note_attributes": "a browser ID on the order",
                "easysell_click": "the ad click on the order's page", "easysell_ip": "address and product page",
-               "email": "email", "none": "no browsing found"}
+               "email": "email", "same_browser": "same address and browser just before", "none": "no browsing found"}
 _matched: dict[tuple, str] = {}       # (database, order id) -> how match_session found its browser
 SHARED_FAIL_PEOPLE = 5               # one browser on this many different customers' sales is broken
 SHARED_FAIL_SHARE = 0.10

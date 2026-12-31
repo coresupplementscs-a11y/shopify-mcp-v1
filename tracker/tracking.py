@@ -513,7 +513,27 @@ def match_session(order: dict) -> tuple[dict, str]:
         ua_ok = bool(order_ua) and cand.get("user_agent") == order_ua
         if ip_ok or (ua_ok and not order_ip):
             return cand, "email"
+    found = express_session(order)
+    if found:
+        return found, "same_browser"
     return {}, "none"
+
+
+EXPRESS_SESSION_MINUTES = 60
+
+
+def express_session(order: dict) -> dict:
+    """Dec 31 2026 (#c5570: Marwan, "you were qworng how"): an order paid with an express button (Shop Pay,
+    Google Pay, Apple Pay) right from the product page fires no checkout_started in the shopper's browser,
+    so no checkout token ties it to the visit. The browser is the one seen from the order's own IP address
+    with the order's exact browser string in the hour before it, when exactly one browser fits both."""
+    order_ip, order_ua = _order_browser(order)
+    if not (order_ip and order_ua):
+        return {}
+    at = _parse_time(order.get("created_at")) or time.time()
+    fits = [c for c in db.find_sessions_by_ip(order_ip, at - EXPRESS_SESSION_MINUTES * 60)
+            if c.get("user_agent") == order_ua and float(c.get("first_seen") or 0) <= at + 60]
+    return fits[0] if len(fits) == 1 else {}
 
 
 def fbc_from_landing_site(order: dict) -> str:
