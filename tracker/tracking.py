@@ -975,7 +975,37 @@ async def decide(order: dict, sess: dict, journey: Optional[dict]) -> dict:
             if oid:
                 db.kv_set(f"handoff:{handed['client_id']}", oid)      # one checkout hand-off per in-app session
             return got
-    return attribution.resolve(order, sess, journey=journey, catalog=catalog)
+    got = attribution.resolve(order, sess, journey=journey, catalog=catalog)
+    if not got["attribution"].get("meta"):
+        home = same_home_session(order, sess)
+        if home:
+            alt = attribution.resolve(order, home, journey=None, catalog=catalog)
+            if alt["attribution"].get("meta") and (alt["attribution"].get("ad_id") or alt["attribution"].get("ad_name")):
+                alt["attribution"].update(same_home=True, bought_via=got["attribution"].get("channel") or "")
+                return alt
+    return got
+
+
+SAME_HOME_HOURS = 6
+
+
+def same_home_session(order: dict, sess: dict) -> dict:
+    """Jan 1 2027 (#c5587, Marwan: "no way latets saleis organoivc"): the buyer clicked the ad on their phone,
+    then bought on their computer from the same home 16 minutes later, so the buying browser had no ad.
+    The ad click is the newest one seen from the order's own IP address, in another browser, in the
+    SAME_HOME_HOURS before the sale. Only for a sale no Meta ad was found for in its own browser."""
+    order_ip, _ = _order_browser(order)
+    if not order_ip:
+        return {}
+    at = _parse_time(order.get("created_at")) or time.time()
+    own = str((sess or {}).get("client_id") or "")
+    for cand in db.find_sessions_by_ip(order_ip, at - SAME_HOME_HOURS * 3600):   # newest first
+        if str(cand.get("client_id") or "") == own:
+            continue
+        seen = float(cand.get("ad_seen_at") or 0)
+        if cand.get("ad_params") and at - SAME_HOME_HOURS * 3600 <= seen <= at + 60:
+            return cand
+    return {}
 
 
 def _record(raw: Any) -> dict:
@@ -1017,7 +1047,8 @@ async def process_order(row: dict, *, force: bool = False, source: str = "webhoo
     sess, how = match_session(order)
     decision = None
     prior = _record(row.get("attribution"))
-    if kind == "purchase" and "fbc" in prior:
+    # Jan 1 2027: a manual resend of a sale decided as no Meta ad decides again (a fix may have found its ad since).
+    if kind == "purchase" and "fbc" in prior and not (force and not prior.get("meta")):
         # Decided when it was first sent: a retry (a backup pixel that failed)
         # or a resend repeats that click, so every dataset and the hub agree,
         # whatever resolver version decided it.
